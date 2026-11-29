@@ -1,10 +1,11 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/neon-http";
-import { neon } from "@neondatabase/serverless";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 import { InsertUser, users, researchSessions, researchMessages, researchQueries, researchSources, researchPassages, researchClaims, researchEvidence, researchCitations, localSessions, collections, analyticsEvents, researchFeedback } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { SESSION_TTL_MS, newSessionToken } from "./auth-local";
 
+let _pool: Pool | null = null;
 let _db: ReturnType<typeof drizzle> | null = null;
 let _schemaReady: Promise<void> | null = null;
 
@@ -50,7 +51,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
 
 const CREATE_STMTS: Record<string, string> = {
   users: `CREATE TABLE IF NOT EXISTS "users" ("id" serial PRIMARY KEY NOT NULL, "openId" varchar(64) NOT NULL UNIQUE, "name" text, "email" varchar(320), "loginMethod" varchar(64), "role" "role" DEFAULT 'user' NOT NULL, "passwordHash" text, "createdAt" timestamp DEFAULT now() NOT NULL, "updatedAt" timestamp DEFAULT now() NOT NULL, "lastSignedIn" timestamp DEFAULT now() NOT NULL);`,
-  research_sessions: `CREATE TABLE IF NOT EXISTS "research_sessions" ("id" serial PRIMARY KEY NOT NULL, "userId" integer, "title" varchar(500) NOT NULL, "question" text NOT NULL, "status" "session_status" DEFAULT 'queued' NOT NULL, "answer" text, "plan" json, "error" text, "collectionId" integer, "createdAt" timestamp DEFAULT now() NOT NULL, "updatedAt" timestamp DEFAULT now() NOT NULL);`,
+  research_sessions: `CREATE TABLE IF NOT EXISTS "research_sessions" ("id" serial PRIMARY KEY NOT NULL, "userId" integer, "anonymousTokenHash" varchar(64), "title" varchar(500) NOT NULL, "question" text NOT NULL, "status" "session_status" DEFAULT 'queued' NOT NULL, "answer" text, "plan" json, "error" text, "collectionId" integer, "createdAt" timestamp DEFAULT now() NOT NULL, "updatedAt" timestamp DEFAULT now() NOT NULL);`,
   research_messages: `CREATE TABLE IF NOT EXISTS "research_messages" ("id" serial PRIMARY KEY NOT NULL, "sessionId" integer NOT NULL, "role" "message_role" NOT NULL, "content" text NOT NULL, "createdAt" timestamp DEFAULT now() NOT NULL);`,
   research_queries: `CREATE TABLE IF NOT EXISTS "research_queries" ("id" serial PRIMARY KEY NOT NULL, "sessionId" integer NOT NULL, "query" varchar(1000) NOT NULL, "provider" varchar(64) NOT NULL, "status" "query_status" DEFAULT 'planned' NOT NULL, "resultCount" integer DEFAULT 0 NOT NULL, "createdAt" timestamp DEFAULT now() NOT NULL);`,
   research_sources: `CREATE TABLE IF NOT EXISTS "research_sources" ("id" serial PRIMARY KEY NOT NULL, "sessionId" integer NOT NULL, "queryId" integer, "url" varchar(2048) NOT NULL, "canonicalUrl" varchar(2048) NOT NULL, "title" text NOT NULL, "domain" varchar(255) NOT NULL, "author" text, "publicationDate" varchar(128), "sourceType" varchar(64) NOT NULL, "qualityScore" integer NOT NULL, "content" text, "retrievedAt" timestamp DEFAULT now() NOT NULL);`,
@@ -80,34 +81,26 @@ async function ensureSchema(db: NonNullable<ReturnType<typeof drizzle>>): Promis
   for (const [table, stmt] of Object.entries(CREATE_STMTS)) {
     try { await db.execute(sql.raw(stmt)); } catch (error) { console.warn(`[Database] Create failed for ${table}:`, error); }
   }
-  // Shape check: any table that exists with incompatible columns is dropped and recreated.
+  // Forward-compatible additive change; never drop/recreate an existing table.
+  // All other schema changes must be performed through reviewed migrations.
   try {
-    const result = await db.execute(sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`);
-    const rows = (Array.isArray(result) ? result : (result as unknown as { rows?: Array<{ table_name: string; column_name: string }> }).rows) || [];
-    const actual = new Map<string, Set<string>>();
-    for (const row of rows) {
-      if (!actual.has(row.table_name)) actual.set(row.table_name, new Set());
-      actual.get(row.table_name)!.add(row.column_name);
-    }
-    for (const [table, expected] of Object.entries(TABLE_COLUMNS)) {
-      const cols = actual.get(table);
-      if (!cols || !cols.size) continue; // table was just created fresh
-      const missing = expected.filter((col) => !cols.has(col));
-      if (missing.length) {
-        console.warn(`[Database] Table ${table} has incompatible shape (missing: ${missing.join(", ")}); recreating it.`);
-        await db.execute(sql.raw(`DROP TABLE IF EXISTS "${table}" CASCADE;`));
-        await db.execute(sql.raw(CREATE_STMTS[table]));
-      }
-    }
+    await db.execute(sql`ALTER TABLE "research_sessions" ADD COLUMN IF NOT EXISTS "anonymousTokenHash" varchar(64)`);
   } catch (error) {
-    console.warn("[Database] Schema shape check failed:", error);
+    throw new Error(`Database schema is not ready; apply reviewed migrations before serving traffic: ${String(error)}`);
   }
 }
 
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(neon(process.env.DATABASE_URL));
+      _pool = new Pool({
+        connectionString: process.env.DATABASE_URL,
+        max: 5,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
+        keepAlive: true,
+      });
+      _db = drizzle(_pool);
       _schemaReady = ensureSchema(_db);
     } catch (error) { console.warn("[Database] Failed to connect:", error); }
   }
@@ -120,7 +113,7 @@ export async function getDb() {
 // deployment), research sessions are kept in process memory instead of Postgres.
 // Same shapes as the drizzle rows, so routers and the client need no changes.
 // ---------------------------------------------------------------------------
-type MemSession = { id: number; title: string; question: string; userId: number | null; status: "queued" | "researching" | "completed" | "failed"; answer: string | null; plan: unknown; error: string | null; collectionId: number | null; createdAt: Date; updatedAt: Date };
+type MemSession = { id: number; anonymousTokenHash: string | null; title: string; question: string; userId: number | null; status: "queued" | "researching" | "completed" | "failed"; answer: string | null; plan: unknown; error: string | null; collectionId: number | null; createdAt: Date; updatedAt: Date };
 type MemMessage = { id: number; sessionId: number; role: "user" | "assistant" | "system"; content: string; createdAt: Date };
 type MemQuery = { id: number; sessionId: number; query: string; provider: string; status: "planned" | "searched" | "failed"; resultCount: number; createdAt: Date };
 type MemSource = { id: number; sessionId: number; url: string; canonicalUrl: string | null; title: string | null; domain: string | null; author: string | null; publicationDate: string | null; sourceType: string | null; qualityScore: number | null; content: string | null };
@@ -143,15 +136,15 @@ function touch(s: MemSession | undefined) { if (s) { s.updatedAt = new Date(); }
 export async function upsertUser(user: InsertUser): Promise<void> { if (!user.openId) throw new Error("User openId is required for upsert"); const db = await getDb(); if (!db) return; const values: InsertUser = { openId: user.openId, name: user.name, email: user.email, loginMethod: user.loginMethod, lastSignedIn: user.lastSignedIn || new Date() }; const updateSet: Record<string, unknown> = { ...values }; if (user.role || user.openId === ENV.ownerOpenId) { values.role = user.role || "admin"; updateSet.role = values.role; } await db.insert(users).values(values).onConflictDoUpdate({ target: users.openId, set: updateSet }); }
 export async function getUserByOpenId(openId: string) { const db = await getDb(); if (!db) return undefined; const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1); return result[0]; }
 
-export async function createSession(question: string, userId?: number) {
+export async function createSession(question: string, userId?: number, anonymousTokenHash?: string) {
   const db = await getDb();
   if (!db) {
     const id = memId();
     const now = new Date();
-    mem.sessions.set(id, { id, title: question.slice(0, 120), question, userId: userId ?? null, status: "queued", answer: null, plan: null, error: null, collectionId: null, createdAt: now, updatedAt: now });
+    mem.sessions.set(id, { id, title: question.slice(0, 120), question, userId: userId ?? null, anonymousTokenHash: anonymousTokenHash ?? null, status: "queued", answer: null, plan: null, error: null, collectionId: null, createdAt: now, updatedAt: now });
     return id;
   }
-  const result = await db.insert(researchSessions).values({ title: question.slice(0, 120), question, userId, status: "queued" }).returning({ id: researchSessions.id }); return Number(result[0].id);
+  const result = await db.insert(researchSessions).values({ title: question.slice(0, 120), question, userId, anonymousTokenHash: anonymousTokenHash ?? null, status: "queued" }).returning({ id: researchSessions.id }); return Number(result[0].id);
 }
 export async function updateSession(id: number, patch: Partial<typeof researchSessions.$inferInsert>) {
   const db = await getDb();
@@ -175,24 +168,24 @@ export async function addPassage(sourceId: number, passageIndex: number, text: s
 export async function addClaim(sessionId: number, claim: string, confidence: number, status: "verified" | "mixed" | "unsupported") { const db = await getDb(); if (!db) { const id = memId(); mem.claims.push({ id, sessionId, claim, confidence, verificationStatus: status }); return id; } const result = await db.insert(researchClaims).values({ sessionId, claim, confidence: Math.round(confidence), verificationStatus: status }).returning({ id: researchClaims.id }); return Number(result[0].id); }
 export async function addEvidence(claimId: number, passageId: number, quote: string, supportScore: number) { const db = await getDb(); if (!db) { mem.evidence.push({ id: memId(), claimId, passageId, exactQuote: quote, supportScore }); return; } await db.insert(researchEvidence).values({ claimId, passageId, exactQuote: quote, supportScore: Math.round(supportScore) }); }
 export async function addCitation(claimId: number, sourceId: number, verified: boolean) { const db = await getDb(); if (!db) return; await db.insert(researchCitations).values({ claimId, sourceId, verified: verified ? 1 : 0 }); }
-export async function listSessions(userId?: number, limit = 30) {
+export async function listSessions(userId: number, limit = 30) {
   const db = await getDb();
   if (!db) {
     return Array.from(mem.sessions.values())
-      .filter((s) => (userId ? s.userId === userId : true))
+      .filter((s) => s.userId === userId)
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .slice(0, Math.min(Math.max(limit, 1), 100))
       .map((s) => ({ id: s.id, title: s.title, question: s.question, status: s.status, collectionId: s.collectionId, createdAt: s.createdAt, updatedAt: s.updatedAt }));
   }
-  const where = userId ? eq(researchSessions.userId, userId) : undefined;
+  const where = eq(researchSessions.userId, userId);
   return db.select({ id: researchSessions.id, title: researchSessions.title, question: researchSessions.question, status: researchSessions.status, collectionId: researchSessions.collectionId, createdAt: researchSessions.createdAt, updatedAt: researchSessions.updatedAt }).from(researchSessions).where(where).orderBy(desc(researchSessions.updatedAt)).limit(Math.min(Math.max(limit, 1), 100));
 }
 
-export async function getSession(id: number, userId?: number) {
+export async function getSession(id: number, userId: number | null = null, anonymousTokenHash?: string) {
   const db = await getDb();
   if (!db) {
     const session = mem.sessions.get(id);
-    if (!session || (userId && session.userId !== userId)) return undefined;
+    if (!session || !(userId !== null && session.userId === userId) && !(anonymousTokenHash && session.userId === null && session.anonymousTokenHash === anonymousTokenHash)) return undefined;
     const messages = mem.messages.filter((m) => m.sessionId === id).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const queries = mem.queries.filter((q) => q.sessionId === id).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const sources = mem.sources.filter((s) => s.sessionId === id).sort((a, b) => (b.qualityScore ?? 0) - (a.qualityScore ?? 0));
@@ -200,7 +193,7 @@ export async function getSession(id: number, userId?: number) {
     const evidence = claims.length ? mem.evidence.filter((e) => claims.some((c) => c.id === e.claimId)) : [];
     return { session, messages, queries, sources, claims, evidence };
   }
-  const where = userId ? and(eq(researchSessions.id, id), eq(researchSessions.userId, userId)) : eq(researchSessions.id, id);
+  const where = userId !== null && anonymousTokenHash ? and(eq(researchSessions.id, id), or(and(eq(researchSessions.userId, userId)), and(isNull(researchSessions.userId), eq(researchSessions.anonymousTokenHash, anonymousTokenHash)))) : userId !== null ? and(eq(researchSessions.id, id), eq(researchSessions.userId, userId)) : anonymousTokenHash ? and(eq(researchSessions.id, id), isNull(researchSessions.userId), eq(researchSessions.anonymousTokenHash, anonymousTokenHash)) : and(eq(researchSessions.id, id), sql`false`);
   const session = (await db.select().from(researchSessions).where(where).limit(1))[0];
   if (!session) return undefined;
   const [messages, queries, sources, claims] = await Promise.all([
@@ -217,7 +210,7 @@ export async function getSession(id: number, userId?: number) {
 
 // ---------------------------------------------------------------------------
 // Startup infrastructure: local accounts, collections, analytics events.
-// Same dual-mode contract as above — Postgres (Neon) via drizzle when DATABASE_URL is
+// Same dual-mode contract as above — PostgreSQL via drizzle when DATABASE_URL is
 // present, in-process fallback otherwise.
 // ---------------------------------------------------------------------------
 type MemUser = { id: number; openId: string; name: string | null; email: string | null; passwordHash: string | null; role: "user" | "admin"; createdAt: Date; updatedAt: Date; lastSignedIn: Date };
@@ -322,10 +315,12 @@ export async function deleteCollection(userId: number, collectionId: number) {
   const db = await getDb();
   if (!db) {
     startupMem.collections = startupMem.collections.filter((c) => !(c.id === collectionId && c.userId === userId));
-    for (const s of Array.from(mem.sessions.values())) if (s.collectionId === collectionId) s.collectionId = null;
+    for (const s of Array.from(mem.sessions.values())) if (s.collectionId === collectionId && s.userId === userId) s.collectionId = null;
     return;
   }
-  await db.update(researchSessions).set({ collectionId: null }).where(eq(researchSessions.collectionId, collectionId));
+  const owned = (await db.select({ id: collections.id }).from(collections).where(and(eq(collections.id, collectionId), eq(collections.userId, userId))).limit(1))[0];
+  if (!owned) return;
+  await db.update(researchSessions).set({ collectionId: null }).where(and(eq(researchSessions.collectionId, collectionId), eq(researchSessions.userId, userId)));
   await db.delete(collections).where(and(eq(collections.id, collectionId), eq(collections.userId, userId)));
 }
 

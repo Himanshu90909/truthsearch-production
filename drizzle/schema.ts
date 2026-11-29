@@ -22,6 +22,8 @@ export const users = pgTable("users", {
 export const researchSessions = pgTable("research_sessions", {
   id: serial("id").primaryKey(),
   userId: integer("userId"),
+  // SHA-256 of the per-session bearer capability for anonymous owners.
+  anonymousTokenHash: varchar("anonymousTokenHash", { length: 64 }),
   title: varchar("title", { length: 500 }).notNull(),
   question: text("question").notNull(),
   status: sessionStatusEnum("status").default("queued").notNull(),

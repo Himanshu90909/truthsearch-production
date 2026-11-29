@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { bm25Like, canonicalizeUrl, classifyIntent, classifySource, detectContradictions, makeQueries, needsExternalEvidence, queryContentRelevance, rankEvidence, reciprocalRankFusion, scoreSource, verifyEvidence } from "./research";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bm25Like, canonicalizeUrl, classifyIntent, classifySource, detectContradictions, makeQueries, needsExternalEvidence, queryContentRelevance, rankEvidence, reciprocalRankFusion, scoreSource, verifyEvidence, fetchReadable } from "./research";
 
 describe("research primitives", () => {
   it("canonicalizes tracking parameters and fragments", () => {
@@ -332,5 +332,19 @@ describe("extractive fallback (no-card mode)", () => {
     const conflicts = [{ description: "sources disagree on scope", supporting: [evidence[0]], contradicting: [] }];
     const answer = extractiveFallbackAnswer("is x true?", evidence, conflicts, "verify");
     expect(answer).toContain("sources disagree on scope");
+  });
+});
+
+
+describe("safe research page fetching", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("rejects redirects rather than following them to an unvalidated destination", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: "http://127.0.0.1/admin" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const failures: string[] = [];
+    const result = await fetchReadable({ title: "Example", url: "https://example.com/source", snippet: "", provider: "wikipedia" }, "research question", failures);
+    expect(result).toBeNull();
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ redirect: "manual" }));
+    expect(failures.join(" ")).toContain("redirect blocked");
   });
 });

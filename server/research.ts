@@ -735,12 +735,13 @@ function summarizeFetchFailures(failures: string[]): string {
 
 type FetchedPage = { record: SourceRecord; html: string };
 
-async function fetchReadable(hit: SearchHit, question: string, failures?: string[]): Promise<FetchedPage | null> {
+export async function fetchReadable(hit: SearchHit, question: string, failures?: string[]): Promise<FetchedPage | null> {
   try {
     assertSafeUrl(hit.url);
     const canonicalUrl = canonicalizeUrl(hit.url);
     const domain = new URL(canonicalUrl).hostname;
-    const res = await fetch(canonicalUrl, { signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "TruthSearch/1.0 (research; contact project owner)" } });
+    const res = await fetch(canonicalUrl, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "TruthSearch/1.0 (research; contact project owner)" } });
+    if (res.status >= 300 && res.status < 400) { failures?.push(`${domain}: redirect blocked`); return null; }
     if (!res.ok) { failures?.push(`${domain}: blocked or error (HTTP ${res.status})`); return null; }
     const type = res.headers.get("content-type") || "";
     if (!type.includes("text/html") && !type.includes("text/plain") && !type.includes("application/json")) { failures?.push(`${domain}: unsupported content-type`); return null; }

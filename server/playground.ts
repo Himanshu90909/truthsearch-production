@@ -11,6 +11,7 @@
  * Models are only offered when their provider key is configured on this
  * deployment, so the picker degrades gracefully on forks without keys.
  */
+import { raw } from "express";
 import type { Express, Request, Response } from "express";
 
 const env = (key: string) => process.env[key]?.trim();
@@ -836,8 +837,7 @@ export function registerPlaygroundRoutes(app: Express) {
   app.get("/api/playground/voice", handleVoiceInfo);
   app.post(
     "/api/playground/stt",
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    require("express").raw({ type: ["audio/wav", "audio/webm", "application/octet-stream"], limit: "20mb" }),
+    raw({ type: ["audio/wav", "audio/webm", "application/octet-stream"], limit: "20mb" }),
     handleStt,
   );
   app.post("/api/playground/tts", handleTts);

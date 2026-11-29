@@ -1,6 +1,6 @@
 // VisualSessionService — persistence for Visual Intelligence.
 //
-// Follows the established db.ts pattern: drizzle/Neon Postgres via getDb(),
+// Follows the established db.ts pattern: Drizzle/PostgreSQL via getDb(),
 // with an in-memory fallback so the standalone dev server works without
 // DATABASE_URL. Ownership is enforced on every read: signed-in users only
 // see their own sessions; anonymous sessions require the upload token.

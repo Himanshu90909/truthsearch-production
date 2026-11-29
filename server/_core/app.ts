@@ -18,6 +18,8 @@ const allowedFrontendOrigins = createFrontendOriginAllowlist();
 export function createApp(): express.Express {
   const app = express();
 
+  app.get("/healthz", (_req, res) => res.status(200).json({ status: "ok" }));
+
   // Allow the public Vercel frontend to call the managed backend directly when
   // Vercel Deployment Protection intercepts its same-origin /api path.
   app.use((req, res, next) => {
