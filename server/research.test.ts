@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bm25Like, canonicalizeUrl, classifyIntent, classifySource, detectContradictions, makeQueries, needsExternalEvidence, queryContentRelevance, rankEvidence, reciprocalRankFusion, scoreSource, verifyEvidence, fetchReadable } from "./research";
+import { bm25Like, canonicalizeUrl, classifyClaimStatuses, classifyIntent, classifySource, detectContradictions, makeQueries, needsExternalEvidence, queryContentRelevance, rankEvidence, reciprocalRankFusion, remapEvidenceSources, scoreSource, verifyEvidence, fetchReadable } from "./research";
 
 describe("research primitives", () => {
   it("canonicalizes tracking parameters and fragments", () => {
@@ -58,6 +58,29 @@ describe("research primitives", () => {
     expect(relevantScore).toBeGreaterThan(unrelatedScore);
     expect(unrelatedScore).toBe(0);
     expect(reciprocalRankFusion([[0, 1], [0, 2]])[0]).toBeGreaterThan(reciprocalRankFusion([[0, 1], [0, 2]])[1]);
+  });
+});
+
+
+describe("evidence persistence mapping", () => {
+  it("remaps sparse original source indices after filtering cited sources", () => {
+    const sources = [
+      { title: "uncited", url: "https://zero.example", canonicalUrl: "https://zero.example", domain: "zero.example", snippet: "", provider: "wikipedia" as const, sourceType: "Web Source", qualityScore: 60, content: "", passages: [] },
+      { title: "cited one", url: "https://one.example", canonicalUrl: "https://one.example", domain: "one.example", snippet: "", provider: "wikipedia" as const, sourceType: "Web Source", qualityScore: 60, content: "", passages: ["quote one"] },
+      { title: "cited two", url: "https://two.example", canonicalUrl: "https://two.example", domain: "two.example", snippet: "", provider: "wikipedia" as const, sourceType: "Web Source", qualityScore: 60, content: "", passages: ["quote two"] },
+    ];
+    const evidence = [
+      { claim: "one", quote: "quote one", url: "https://one.example", title: "cited one", supportScore: 90, qualityScore: 80, sourceId: 1 },
+      { claim: "two", quote: "quote two", url: "https://two.example", title: "cited two", supportScore: 90, qualityScore: 80, sourceId: 2 },
+    ];
+    const mapped = remapEvidenceSources(sources, evidence);
+    expect(mapped.sources.map((source) => source.title)).toEqual(["cited one", "cited two"]);
+    expect(mapped.evidence.map((item) => item.sourceId)).toEqual([0, 1]);
+  });
+
+  it("does not label heuristic evidence scores semantically verified", () => {
+    const item = { claim: "claim", quote: "exact source text", url: "https://example.com", title: "Example", supportScore: 99, qualityScore: 99, sourceId: 0 };
+    expect(classifyClaimStatuses([item], [])).toEqual(["partial"]);
   });
 });
 
@@ -275,7 +298,7 @@ describe("research modes (SaaS upgrade slice)", () => {
     const conflicts = [{ description: "mixed", supporting: [evidence[0]], contradicting: [evidence[2]] }];
     const statuses = classifyClaimStatuses(evidence, conflicts);
     expect(statuses).toEqual(["conflicting", "partial", "conflicting"]);
-    expect(classifyClaimStatuses(evidence, [])).toEqual(["verified", "partial", "verified"]);
+    expect(classifyClaimStatuses(evidence, [])).toEqual(["partial", "partial", "partial"]);
   });
 });
 

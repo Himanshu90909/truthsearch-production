@@ -3,17 +3,16 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { InsertUser, users, researchSessions, researchMessages, researchQueries, researchSources, researchPassages, researchClaims, researchEvidence, researchCitations, localSessions, collections, analyticsEvents, researchFeedback } from "../drizzle/schema";
 import { ENV } from "./_core/env";
-import { SESSION_TTL_MS, newSessionToken } from "./auth-local";
+import { SESSION_TTL_MS, localOpenId, newSessionToken } from "./auth-local";
 
 let _pool: Pool | null = null;
 let _db: ReturnType<typeof drizzle> | null = null;
 let _schemaReady: Promise<void> | null = null;
 
 // ---------------------------------------------------------------------------
-// Idempotent, self-healing schema bootstrap. Creates every table on first
-// request after a cold start, and if a table pre-exists with an incompatible
-// shape (e.g. leftover from an aborted earlier setup), it is dropped and
-// recreated. Tables with the correct shape are never touched.
+// Idempotent initial schema bootstrap. Creates missing tables and applies only
+// explicit additive changes. It never drops or recreates an existing table and
+// reports incompatible existing schemas for a reviewed migration.
 // ---------------------------------------------------------------------------
 const TYPE_STMTS = [
   `DO $$ BEGIN CREATE TYPE "role" AS ENUM ('user', 'admin'); EXCEPTION WHEN duplicate_object THEN null; END $$;`,
@@ -26,7 +25,7 @@ const TYPE_STMTS = [
 
 const TABLE_COLUMNS: Record<string, string[]> = {
   users: ["id", "openId", "name", "email", "loginMethod", "role", "passwordHash", "createdAt", "updatedAt", "lastSignedIn"],
-  research_sessions: ["id", "userId", "title", "question", "status", "answer", "plan", "error", "collectionId", "createdAt", "updatedAt"],
+  research_sessions: ["id", "userId", "anonymousTokenHash", "title", "question", "status", "answer", "plan", "error", "collectionId", "createdAt", "updatedAt"],
   research_messages: ["id", "sessionId", "role", "content", "createdAt"],
   research_queries: ["id", "sessionId", "query", "provider", "status", "resultCount", "createdAt"],
   research_sources: ["id", "sessionId", "queryId", "url", "canonicalUrl", "title", "domain", "author", "publicationDate", "sourceType", "qualityScore", "content", "retrievedAt"],
@@ -79,7 +78,7 @@ async function ensureSchema(db: NonNullable<ReturnType<typeof drizzle>>): Promis
     try { await db.execute(sql.raw(stmt)); } catch (error) { if (!/already exists/i.test(String(error))) console.warn("[Database] Type bootstrap failed:", error); }
   }
   for (const [table, stmt] of Object.entries(CREATE_STMTS)) {
-    try { await db.execute(sql.raw(stmt)); } catch (error) { console.warn(`[Database] Create failed for ${table}:`, error); }
+    try { await db.execute(sql.raw(stmt)); } catch (error) { throw new Error(`Database table bootstrap failed for ${table}: ${String(error)}`); }
   }
   // Forward-compatible additive change; never drop/recreate an existing table.
   // All other schema changes must be performed through reviewed migrations.
@@ -87,6 +86,18 @@ async function ensureSchema(db: NonNullable<ReturnType<typeof drizzle>>): Promis
     await db.execute(sql`ALTER TABLE "research_sessions" ADD COLUMN IF NOT EXISTS "anonymousTokenHash" varchar(64)`);
   } catch (error) {
     throw new Error(`Database schema is not ready; apply reviewed migrations before serving traffic: ${String(error)}`);
+  }
+  const result = await db.execute(sql`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`);
+  const actualColumns = new Map<string, Set<string>>();
+  for (const row of result.rows as Array<{ table_name: string; column_name: string }>) {
+    const columns = actualColumns.get(row.table_name) ?? new Set<string>();
+    columns.add(row.column_name);
+    actualColumns.set(row.table_name, columns);
+  }
+  for (const [table, requiredColumns] of Object.entries(TABLE_COLUMNS)) {
+    const actual = actualColumns.get(table) ?? new Set<string>();
+    const missing = requiredColumns.filter((column) => !actual.has(column));
+    if (missing.length) throw new Error(`Database schema mismatch in ${table}; missing columns: ${missing.join(", ")}. Apply a reviewed forward migration before serving traffic.`);
   }
 }
 
@@ -247,11 +258,11 @@ export async function createLocalUser(input: { email: string; name: string | nul
   if (!db) {
     const now = new Date();
     const id = memId();
-    const user: MemUser = { id, openId: `local:${input.email}`, name: input.name, email: input.email, passwordHash: input.passwordHash, role: "user", createdAt: now, updatedAt: now, lastSignedIn: now };
+    const user: MemUser = { id, openId: localOpenId(input.email), name: input.name, email: input.email, passwordHash: input.passwordHash, role: "user", createdAt: now, updatedAt: now, lastSignedIn: now };
     startupMem.users.set(id, user);
     return user;
   }
-  await db.insert(users).values({ openId: `local:${input.email}`, name: input.name, email: input.email, passwordHash: input.passwordHash, loginMethod: "password" });
+  await db.insert(users).values({ openId: localOpenId(input.email), name: input.name, email: input.email, passwordHash: input.passwordHash, loginMethod: "password" });
   const created = await getUserByEmail(input.email);
   if (!created) throw new Error("Account creation failed.");
   return created;

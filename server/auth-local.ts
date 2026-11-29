@@ -1,9 +1,9 @@
 // Local email/password accounts — self-contained, zero external services.
 // Passwords use scrypt with per-user salt; session tokens are random 384-bit
-// values stored server-side (in MySQL when DATABASE_URL is set, otherwise the
+// values stored server-side (in PostgreSQL when DATABASE_URL is set, otherwise the
 // in-memory fallback) so they can be revoked by deleting the row.
 
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
@@ -35,6 +35,11 @@ export function newSessionToken(): string {
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+export function localOpenId(email: string): string {
+  // Keep the provider identity within users.openId's varchar(64) for every valid email length.
+  return `local:${createHash("sha256").update(normalizeEmail(email)).digest("base64url")}`;
 }
 
 export function validateEmail(email: string): boolean {

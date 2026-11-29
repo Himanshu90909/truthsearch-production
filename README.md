@@ -25,25 +25,29 @@ TruthSearch now runs as a real product, not just a demo:
 - **Persistent accounts** — self-contained email + password sign-up/sign-in (scrypt hashing, per-user salt, revocable 30-day server-side sessions). No external auth service required. Signed-in users get cross-device research history; sessions are scoped to their owner server-side.
 - **Collections** — organize research into named collections from the sidebar (create, assign sessions, delete). Collections are per-account and their counts are queried with a real SQL join.
 - **Analytics events** — typed usage events (`research.started/completed/failed`, `account.registered`, …) with latency and source-count metadata, aggregated by an owner-only `admin.metrics` endpoint (authorized by admin role or `ADMIN_METRICS_TOKEN`).
-- **Usage guards** — sliding-window hourly rate limits on research runs (anonymous 8/h, signed-in 40/h) to protect provider quotas before monetization.
-- **Durable Postgres storage** — app data is stored in PostgreSQL through `DATABASE_URL`. The standalone production server refuses to start without durable database configuration. Startup creates absent tables idempotently and applies only the explicitly safe additive anonymous-capability column change; it never drops tables. Review and test database migrations before applying them. Render deployment instructions are in [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md).
+- **Usage guards** — per-process hourly limits apply to research starts/follow-ups, login/registration, and anonymous image uploads. These are not shared across instances and must not be treated as a distributed abuse-control system.
+- **Durable Postgres storage** — app data is stored in PostgreSQL through `DATABASE_URL`. The standalone production server connects and validates required columns before listening. It creates absent tables idempotently and adds the anonymous-capability column without dropping tables. The legacy Drizzle migration chain remains incomplete; do not apply `pnpm db:push` to production until reviewed against a disposable database.
+
+## Deployment and security
+
+Cloud Run and Neon setup, current free-tier caveats, GitHub OIDC deployment, cost gates, database migration warnings, and troubleshooting are documented in [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md), [`DEPLOY_GOOGLE_CLOUD_RUN.md`](DEPLOY_GOOGLE_CLOUD_RUN.md), and [`DATABASE_SETUP_NEON.md`](DATABASE_SETUP_NEON.md). The GitHub deploy workflow is disabled by default and requires explicit `ENABLE_CLOUD_RUN_DEPLOY=true`. No live deployment is claimed. See [`SECURITY.md`](SECURITY.md) and [`AUDIT_REPORT.md`](AUDIT_REPORT.md) for controls and remaining blockers.
 
 See [`STARTUP.md`](STARTUP.md) for the full architecture map and the phased roadmap (research platform → learning system → business infrastructure → scale).
 
 ## Research modes & evidence intelligence (SaaS upgrade — Sep 2026)
 
 - **Four research modes** selectable in the composer: **Quick search** (fast multi-source answer), **Deep research** (more queries, up to 36 sources), **Academic** (routes queries to scholarly providers — arXiv, OpenAlex, Europe PMC, Crossref), and **Verify a claim** (fact-check framing with a clear verdict: confirmed / partially confirmed / not supported by the retrieved evidence).
-- **Claim-level evidence statuses**: every extracted claim carries an explainable status — *Verified*, *Partially supported*, *Conflicting evidence*, or *Insufficient evidence* — computed from the passage support score, source quality score, and contradiction detection. The answer header shows a claim summary (`n verified · n partial · n conflicting`).
+- **Claim-level evidence statuses**: exact passage matching confirms the presence of quoted text but does not prove semantic entailment. Non-conflicting extracted evidence remains *Partially supported* until an entailment verifier is available; contradiction flags remain heuristic. The system avoids labeling score-threshold results as semantically verified.
 - **PDF report export**: completed research can be exported as a printable report containing the answer, the full evidence trail with claim statuses, conflicting evidence, sources with quality scores, and the citation-audit summary. Uses the browser print pipeline (`Export report` → Print → Save as PDF).
 - **Workspace history**: the desktop sidebar now lists real past research sessions (previously a placeholder); click any entry to reopen it.
 - Mode-aware research plans are also surfaced in the plan preview endpoint (`research.plan` now accepts a `mode`), and follow-ups inherit the session's original research mode.
-- **Tests**: `buildModeQueries` (mode-specific bounded query planning) and `classifyClaimStatuses` (verified/partial/conflicting classification) are covered by automated tests — 26 tests passing.
+- **Tests**: query planning, evidence source-index remapping, conservative claim statuses, local auth lifecycle, and provider behavior are covered by the test suite. See [`TEST_REPORT.md`](TEST_REPORT.md) for the current observed test result and unavailable integration checks.
 
 ## No-card operating mode
 
 The default web adapter is keyless DuckDuckGo search (no API card needed) with the public Wikipedia API as automatic fallback; the default academic adapter is Semantic Scholar. After the first fetch round, the research agent also browses hop 2: it follows the most relevant links on the top fetched pages (bounded to 2 pages x 4 links) and reads them as extra sources. For even stronger coverage, configure Brave or Tavily using project secrets; if a selected paid provider is not configured, the session fails explicitly rather than falling back to fabricated data.
 
-**No-key extractive mode**: when no synthesis model is configured at all (`NVIDIA_API_KEY`, `FREELLMAPI_BASE_URL`+`FREELLMAPI_API_KEY`, `HF_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY` all absent), research still completes — the answer is an extractive digest composed entirely of the top-ranked verified passages, each cited `[n]`, with a clear "Extractive answer" banner and a limitations note. No model knowledge is used, so nothing is unlabeled.
+**No-key synthesis behavior**: the production build currently includes an optional keyless Pollinations synthesis provider unless `POLLINATIONS_SYNTHESIS=false`. It depends on a third-party service and is not guaranteed to remain available or free. If there is no configured synthesis model and no usable evidence, the request fails explicitly rather than fabricating citations. Review provider terms and the actual `research.providers`/`research.health` response for each deployment.
 
 ## NVIDIA NIM integration (Nemotron 3 Ultra synthesis backend)
 

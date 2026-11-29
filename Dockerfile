@@ -1,18 +1,18 @@
-# Self-contained deployment: builds the Vite client and bundles the Express
-# server, then serves both from one Node process on $PORT (default 7860 for
-# HuggingFace Spaces). A PostgreSQL DATABASE_URL is required in production.
-FROM node:22-bookworm-slim
-
+# Build the existing TruthSearch frontend and API together; do not bake runtime secrets into the image.
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
-
-COPY . .
-
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile
-RUN pnpm build
+COPY . .
+RUN pnpm build && pnpm prune --prod
 
-ENV NODE_ENV=production
-ENV PORT=7860
-EXPOSE 7860
-
+FROM node:22-bookworm-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production PORT=8080
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+EXPOSE 8080
 CMD ["node", "dist/index.js"]

@@ -1,0 +1,8 @@
+# Never upload developer environment files or local build/dependency directories.
+.gcloudignore
+.git
+.env
+.env.*
+node_modules/
+dist/
+coverage/

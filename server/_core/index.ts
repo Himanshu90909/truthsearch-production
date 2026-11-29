@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "http";
 import { createApp } from "./app";
+import { getDb } from "../db";
 import { serveStatic, setupVite } from "./vite";
 
 function isPortAvailable(port: number): Promise<boolean> {
@@ -48,6 +49,9 @@ async function startServer() {
   if (process.env.NODE_ENV === "production" && !process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is required in production; refusing to start with ephemeral in-memory persistence.");
   }
+  if (process.env.NODE_ENV === "production" && !(await getDb())) {
+    throw new Error("PostgreSQL is not configured; refusing to start in production.");
+  }
   const preferredPort = parseInt(process.env.PORT || "3000", 10);
   const port = process.env.NODE_ENV === "production" ? preferredPort : await findAvailablePort(preferredPort);
 
@@ -60,4 +64,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+startServer().catch((error) => {
+  console.error("Server startup failed:", error);
+  process.exitCode = 1;
+});

@@ -64,7 +64,7 @@ describe("local account lifecycle (in-memory fallback)", () => {
     const email = normalizeEmail("hb@truthsearch.dev");
     const user = await createLocalUser({ email, name: "HB", passwordHash: await hashPassword("password-123") });
     expect(user.id).toBeGreaterThan(0);
-    expect(user.openId).toBe(`local:${email}`);
+    expect(user.openId).toMatch(/^local:[A-Za-z0-9_-]{43}$/);
     expect(user.role).toBe("user");
 
     const found = await getUserByEmail(email);

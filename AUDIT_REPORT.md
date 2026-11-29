@@ -1,57 +1,50 @@
-# TruthSearch baseline audit
+# TruthSearch repository audit
 
 **Audit date:** 2026-11-29
-**Audited ref:** `main` at `0c9216e5f3164fb88141a3eedd5392325631a19f`
-**Method:** reviewed project structure, manifests, database/bootstrap, routers, auth, research pipeline, core server, frontend, tests, Docker/deployment docs and executed available checks.
+**Repository:** `Himanshu90909/truthsearch-production`
+**Base revision:** `1dff9f574c647ea66159c8a56deb27517c222b0e` (branch `main`)
+**Scope:** repository structure, TypeScript/React frontend, Express/tRPC API, local auth, PostgreSQL bootstrap/schema/migrations, search and evidence pipeline, Docker, CI/CD, and local tests/build.
 
-## Executive summary
+## Existing architecture
 
-This is a substantial existing React/Vite + Express/tRPC TypeScript product, not an empty scaffold. It has real DuckDuckGo and academic provider adapters, retrieval/evidence extraction, local password auth, Postgres/Neon support, and an active test suite. However, the checked-in state was **not safe to call production-ready**. Critical session ownership gaps exposed private session history by numeric ID, and an automatic schema-shape repair dropped tables with `CASCADE`, risking irreversible data loss. The checked-in Drizzle migration is incomplete/inconsistent, and Render deployment artifacts were absent.
+This is an existing full-stack React/Vite + Express/tRPC application. It includes local email/password accounts, PostgreSQL persistence through `pg` and Drizzle, research session ownership controls, search provider adapters, source retrieval and ranking, exact-text passage matching, AI synthesis adapters, image/document handling, visual analysis, and a single-process deployment path that serves the frontend and API from one origin. The application has a Node 22 engine requirement and a frozen pnpm lockfile. The audit did not replace the product with a template.
 
-## Severity-ranked findings
+## Confirmed findings and changes made
 
-### Critical
+- **Evidence source references were persisted against filtered sources without adjusting source indices.** This could associate an exact evidence quote with the wrong saved source or omit it. Added source-index remapping before returning research evidence to persistence and a regression test (`server/research.ts`, `server/research.test.ts`).
+- **Heuristic evidence scores were treated as semantic claim verification, and persistence hard-coded every claim as verified.** Evidence matching confirms text provenance, not that a proposition is entailed. Claim classification now remains `partial` unless contradiction heuristics flag it, and persistence writes the computed status instead of hard-coding verified. Database citation flags are set only for a verified status. Contradiction detection remains heuristic and is not independent fact verification.
+- **Follow-up research bypassed the research limiter.** The follow-up endpoint now applies the existing hourly limit. Registration and login now have per-process request limits; anonymous image uploads also have request limits. Expired rate-limit entries are pruned rather than clearing every active bucket at once.
+- **Logout returned success before local-session revocation completed.** It now awaits deletion before returning success and clearing cookies.
+- **Long valid email addresses could overflow `users.openId varchar(64)`.** Local account IDs now use a deterministic SHA-256-derived key bounded to the existing column width; no schema change or data migration is required for new registrations.
+- **A failed startup could exit with status 0 after being caught and logged.** Startup failures now set a nonzero process exit code. Production startup also connects to PostgreSQL and checks required columns before listening.
+- **Docker build context did not exclude `.env` files.** `.dockerignore` now excludes `.env` and `.env.*` (while allowing the non-secret `.env.example`). The Dockerfile uses Node 22, a production dependency stage, and Cloud Run's default port 8080.
+- **Admin metrics accepted its bearer token in query input.** It now reads `x-admin-metrics-token` from the request header so the credential is less likely to appear in access URLs/logs.
+- **Automated CI was absent.** Added `.github/workflows/deploy.yml` to run frozen install, TypeScript check, tests, and production build on pull requests and pushes to `main`. Cloud Run deploy is gated by the repository variable `ENABLE_CLOUD_RUN_DEPLOY=true`; it uses GitHub OIDC / Workload Identity Federation rather than a long-lived service-account key.
 
-- **Private-session IDOR:** unauthenticated `research.list` and `research.get` supplied no owner filter; an anonymous caller could enumerate history and fetch full session content. The same unscoped read fed anonymous follow-up and feedback.
-- **Destructive schema bootstrap:** incompatible/missing columns triggered `DROP TABLE ... CASCADE` then recreation at startup, silently destroying persisted data.
+## Remaining launch blockers and limitations
 
-### High
+1. **No live deployment was performed.** This session has no Google Cloud CLI/configuration, no authenticated GCP project, no Neon connection string, and no Docker/Podman engine. No billing account was enabled, no cloud resource was created, and no public URL is available to test.
+2. **Neon/PostgreSQL behavior is not integration-tested.** No disposable or production PostgreSQL database was available. The committed Drizzle migration chain is incomplete/inconsistent with the current schema. Do not run `pnpm db:push` or historical migrations against a production database until they are reconciled on a disposable branch and reviewed. The runtime bootstrap uses `CREATE TABLE IF NOT EXISTS`, adds the anonymous-token column, and now validates required columns before serving; it fails closed on detected column drift and does not automatically alter or drop existing data.
+3. **Rate limits remain process-local.** The new protections are useful for a single instance but are not distributed, and the client IP is derived from forwarded headers. A shared limiter and trusted proxy configuration are required before horizontally scaling or relying on the limiter as a hard abuse boundary.
+4. **Provider/API functionality was not live-tested.** No external provider calls, paid API calls, citations against live web pages, or synthesis responses were exercised. Keys remain optional and are not present in this environment. A missing provider may limit specific functionality; do not interpret a passing unit test as a live provider check.
+5. **Research citations are not full claim-level entailment verification.** Retrieved quotation matching verifies that a passage exists in retrieved page content. The app cannot currently prove that each generated factual sentence follows from a cited passage. The revised claim status avoids calling heuristic evidence “verified,” but answer-level citation coverage still needs dedicated entailment and uncited-assertion checks.
+6. **No configured lint command exists.** CI runs TypeScript, tests, and build. A separate lint rule-set should be selected and added rather than representing typechecking as lint.
+7. **The existing frontend build has pre-existing warnings.** Vite reported undefined analytics placeholders and non-module analytics script handling in `client/index.html`; it also reported large chunks (including PDF.js and code/diagram assets). These did not fail the build but should be addressed before performance-sensitive launch.
+8. **No authenticated registration/login, DB persistence across restart, user-isolation against a real DB, mobile browser, or deployment health test was possible here.** Existing tests include in-memory ownership behavior; they do not replace integration testing.
 
-- **Collection IDOR side effect:** deleting a collection detached sessions by collection ID before proving that the collection belonged to the caller.
-- **SSRF redirect bypass:** source-page retrieval validated only the initial URL and followed redirects automatically.
-- **Persistence fallback:** missing `DATABASE_URL` selected process-memory stores, losing data on restart and diverging across replicas. The standalone production server should refuse this mode.
-- **Migration integrity:** committed migration uses PostgreSQL enum types without creating them and omits the visual tables present in the schema; it cannot be relied on as a complete clean-install migration.
-- **Node runtime mismatch:** Docker image used Node 20 while package engines require Node 22; Docker ignored the lockfile.
+## Deployment cost decision
 
-### Medium
+Cloud Run has a documented monthly no-charge allowance, but Google requires project billing to be enabled for deployment and usage beyond the free allowance or separate billable products can incur charges. The GitHub deploy job therefore stays disabled until the repository owner explicitly sets `ENABLE_CLOUD_RUN_DEPLOY=true` and configures GCP identity/project settings. A strict ₹0 guarantee cannot be made for Cloud Run. Neon documents a permanent $0 Free plan with enforced compute, storage, and network quotas; exceeding those quotas suspends/restricts service rather than automatically upgrading. Current limits and fallback comparison are documented in `DEPLOYMENT_GUIDE.md`.
 
-- Authentication endpoints have no shared/distributed login or registration rate limiter (research-only in-memory limiter does not protect scrypt endpoints).
-- Runtime is a single synchronous/background-in-process research worker; long jobs may be lost on restart and multi-instance rate limits are not shared.
-- Dense embeddings are optional; inference failures fall back to zero dense scores. Existing ML test explicitly logs that the model is unavailable and skips semantic assertion in constrained environments.
-- Claim contradiction detection is heuristic; exact quotation presence does not establish entailment or independent factual verification.
-- No committed Render Blueprint, `.env.example`, health route, or Render-specific operational/runbook documentation existed.
-- Frontend feedback is local/browser storage despite copy suggesting synced learning; image-generation mode and attachments need further UI-flow verification.
+## Reproducible checks
 
-### Low / quality
+The repository was installed with `pnpm install --frozen-lockfile`. The updated code passed `pnpm check`, 105 unit tests, and `pnpm build`. A local development smoke test returned HTTP 200 for `/healthz` and the frontend root. The build still reports analytics-placeholder and large-chunk warnings. Post-change verification is recorded in `TEST_REPORT.md`. No database, cloud, Docker image, GitHub Actions run, or public URL verification is claimed.
 
-- Vite build emits large chunks (notably PDF.js and multi-language assets) and warns about bundles over 500 kB.
-- pnpm 10 ignored package-level `pnpm.overrides` / patched dependencies in the baseline; the settings have been moved into `pnpm-workspace.yaml` and verified by a frozen install.
+## References
 
-## Changes in this working patch
-
-- Replaced public numeric-ID session access with SHA-256-hashed, 384-bit anonymous bearer capabilities; signed-in sessions remain owner-scoped. Anonymous users no longer receive an all-user history listing.
-- Removed the startup DROP/recreate branch; added only an additive nullable capability column and a forward migration file.
-- Scoped collection detachment to the authenticated owner and verify collection ownership before side effects.
-- Blocked automatic redirects while fetching research pages.
-- Updated Docker to Node 22 and frozen dependency installation.
-- Fixed development runtime startup crash from CommonJS `require("express")` in the ESM playground router.
-- Added `/healthz`, production refusal to start without `DATABASE_URL`, Render Blueprint, environment template, and operational docs.
-- Replaced the Neon-only HTTP database adapter with a bounded standard `pg` pool so Render-managed PostgreSQL connection strings are supported; corrected current Render plan IDs.
-
-## Remaining issues / blockers
-
-- The GitHub connector's CLI authorization remains invalid. A user-provided credential was confirmed to have push access to the target repository; it was used transiently and not stored. Because it was sent in chat, it should be revoked and replaced after this task.
-- Render account access is available, but no TruthSearch service or database exists yet. Paid provisioning still requires explicit approval; no deployment or live-provider smoke test has been attempted.
-- Existing historical Drizzle migration is still inconsistent. Do not run it against production; regenerate a full, tested migration chain after establishing actual deployment migration state.
-- Full anonymous research-history persistence and token recovery across browser reloads are not implemented; active session capability lives in component memory. No raw token is persisted to local storage.
-- No disposable PostgreSQL instance was available for migration/database integration tests.
+[1]: https://cloud.google.com/run/pricing "Cloud Run pricing and free tier"
+[2]: https://cloud.google.com/run/docs/quickstarts/deploy-container "Cloud Run container deployment prerequisites"
+[3]: https://neon.com/docs/introduction/plans "Neon plans and Free plan limits"
+[4]: https://northflank.com/pricing "Northflank pricing"
+[5]: https://www.koyeb.com/docs/reference/instances "Koyeb instance types and Free Instance limits"
+[6]: https://www.koyeb.com/docs/databases "Koyeb database instance limits"

@@ -38,13 +38,25 @@ export function buildModeQueries(question: string, mode: ResearchMode): string[]
 // Claim-level evidence status (master-prompt slice: verified / partial / conflicting / insufficient).
 export type ClaimStatus = "verified" | "partial" | "conflicting" | "insufficient";
 export function classifyClaimStatuses(evidence: EvidenceRecord[], conflicts: ReturnType<typeof detectContradictions>): ClaimStatus[] {
-  const statuses: ClaimStatus[] = evidence.map((e) => e.supportScore >= 75 && e.qualityScore >= 50 ? "verified" : "partial");
+  // Exact quotation presence and heuristic scores establish provenance, not semantic entailment.
+  // Until a claim-entailment verifier is configured, evidence cannot be labelled verified.
+  const statuses: ClaimStatus[] = evidence.map(() => "partial");
   const flagged = new Set<string>();
   for (const conflict of conflicts) for (const item of [...(conflict.supporting || []), ...(conflict.contradicting || [])]) flagged.add(item.quote);
   evidence.forEach((e, i) => { if (flagged.has(e.quote)) statuses[i] = "conflicting"; });
   return statuses;
 }
 const timeoutMs = Math.min(Number(env("RESEARCH_TIMEOUT_MS") || 15000), 30000);
+
+export function remapEvidenceSources(sources: SourceRecord[], evidence: EvidenceRecord[]): { sources: SourceRecord[]; evidence: EvidenceRecord[] } {
+  const originalIds = Array.from(new Set(evidence.map((item) => item.sourceId).filter((id) => Number.isInteger(id) && id >= 0 && id < sources.length))).sort((a, b) => a - b);
+  const remappedIds = new Map(originalIds.map((originalId, index) => [originalId, index]));
+  const selectedSources = originalIds.map((id) => sources[id]!);
+  const selectedEvidence = evidence
+    .filter((item) => remappedIds.has(item.sourceId))
+    .map((item) => ({ ...item, sourceId: remappedIds.get(item.sourceId)! }));
+  return { sources: selectedSources, evidence: selectedEvidence };
+}
 
 export function canonicalizeUrl(raw: string): string {
   const u = new URL(raw);
@@ -1147,7 +1159,7 @@ export async function conductResearch(question: string, onProgress: (p: Research
     ? `> **Answered from the model\u2019s knowledge** — web research found no usable sources for this question, so nothing here is web-cited. Verify important facts independently.\n\n${answer}`
     : answer;
   onProgress({ stage: "completed", detail: evidence.length ? `Citations verified against retrieved URLs (${answerProvenance === "technical_direct" ? "technical question — answered with model expertise plus evidence" : "evidence-backed"})` : "Answered from model knowledge (labeled)", at: Date.now() });
-  const citedSourceIds = new Set(evidence.map((e) => e.sourceId));
-  const citedSources = sources.filter((_, sourceId) => citedSourceIds.has(sourceId));
-  return { answer: finalAnswer, plan: { question, queries, mode, modeLabel: modeCfg.label, claimStatuses, claimSummary: { verified: claimStatuses.filter((x) => x === "verified").length, partial: claimStatuses.filter((x) => x === "partial").length, conflicting: claimStatuses.filter((x) => x === "conflicting").length, insufficient: evidence.length ? 0 : 1 }, providers: Array.from(new Set(planned.map((x) => x.provider))), bounded: true, evidence, conflicts, citationAudit, answerProvenance }, sources: citedSources, evidence, conflicts, citationAudit, progress: [] as ResearchProgress[] };
+  const remapped = remapEvidenceSources(sources, evidence);
+  const persistedStatuses = claimStatuses;
+  return { answer: finalAnswer, plan: { question, queries, mode, modeLabel: modeCfg.label, claimStatuses: persistedStatuses, claimSummary: { verified: persistedStatuses.filter((x) => x === "verified").length, partial: persistedStatuses.filter((x) => x === "partial").length, conflicting: persistedStatuses.filter((x) => x === "conflicting").length, insufficient: evidence.length ? 0 : 1 }, providers: Array.from(new Set(planned.map((x) => x.provider))), bounded: true, evidence: remapped.evidence, conflicts, citationAudit, answerProvenance }, sources: remapped.sources, evidence: remapped.evidence, conflicts, citationAudit, progress: [] as ResearchProgress[] };
 }

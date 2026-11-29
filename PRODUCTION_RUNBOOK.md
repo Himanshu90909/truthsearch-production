@@ -1,31 +1,41 @@
 # Production runbook
 
+## Deployment state
+
+This repository is prepared for Cloud Run, but no GCP project, Neon database, GitHub OIDC provider, deployment, or public URL was configured in this task. The deploy job is disabled by default. Do not report the application as live until the deployment URL and production flows have been verified.
+
+Cloud Run deployment requires billing to be enabled. Free usage is quota-limited and does not guarantee that every related Google Cloud resource remains free. Review [Cloud Run pricing and deployment prerequisites](DEPLOYMENT_GUIDE.md) and configure budget alerts before enabling the GitHub deploy gate.
+
 ## Health and startup
 
-- Liveness: `GET /healthz` returns HTTP 200 while the Express process is serving.
-- The standalone production process requires `DATABASE_URL` and binds to Render's `PORT`; it exits instead of silently using in-memory persistence when the DB URL is absent.
-- The current health route is process liveness only. Verify PostgreSQL connectivity in logs and with an application-level read/write smoke test; it is not a DB readiness check.
+- `GET /healthz` is a **liveness** endpoint that returns HTTP 200 while the Express app is serving. It does not query PostgreSQL or providers.
+- The standalone production process requires `DATABASE_URL`, connects to PostgreSQL, applies the idempotent initial table bootstrap, and checks required columns before it begins listening. Schema drift fails closed and requires a reviewed migration. The container binds to Cloud Run's `PORT` (default 8080).
+- A PostgreSQL `SELECT 1` check and application-level read/write test must be performed by the operator after configuring Neon. No such test was possible in this task.
 
 ## First deploy checklist
 
-- Confirm Node 22 and `NODE_ENV=production`.
-- Provision Render PostgreSQL, set provider keys as dashboard secrets, and restrict access to operators.
-- Resolve the known incomplete legacy Drizzle migration before using migration tooling. Test changes on disposable PostgreSQL and back up first.
-- Test registration, login/logout, research, citations, history, anonymous token access, owner isolation, and one restart.
-- Verify real configured provider health in `research.health`; configured does not guarantee external availability.
+1. Review `SECURITY.md`, `DATABASE_SETUP_NEON.md`, and `DEPLOY_GOOGLE_CLOUD_RUN.md`.
+2. Confirm the Cloud Run project has billing enabled and agree to the spend risk. Cloud Run may bill usage past free quotas; do not enable the deploy workflow under a strict no-billing policy.
+3. Create a Neon Free database, save the pooled URL to Secret Manager as `truthsearch-database-url`, and grant only the Cloud Run runtime identity access.
+4. Reconcile the legacy Drizzle migration chain on a disposable database. Never run `pnpm db:push` or historical migrations on production until the entire schema and data impact have been reviewed.
+5. Configure Workload Identity Federation for this repository and `main` branch, required GitHub variables/secrets, and least-privilege deployment IAM.
+6. Set `ENABLE_CLOUD_RUN_DEPLOY=true` only after cost and access review; push a verified commit to `main`.
+7. Verify `/healthz`, `/api/trpc/research.providers`, registration/login/logout, research, citations, session ownership, database persistence after a revision restart, and mobile layout.
+8. Record the live URL and actual test evidence. Verify Cloud Run and Neon usage dashboards.
 
 ## Incident response
 
-1. Check Render deploy logs and `GET /healthz`.
-2. For database errors, preserve the database; do not drop/recreate tables. Take a snapshot before any repair.
-3. For provider outages, disable the affected provider or switch only to a configured provider; user-facing errors should remain explicit.
-4. Rotate leaked keys immediately in their source provider and update Render secret values; never paste key values into issue comments.
-5. If private-session access is suspected, invalidate active sessions/capabilities by rotating or clearing affected records through a separately reviewed data operation; do not dump sensitive content into logs.
+1. Check the Cloud Run revision logs, service status, `/healthz`, and the latest deployment commit.
+2. For database errors, preserve data; do not drop/recreate tables. Export or snapshot first. Compare schema and migration history before repair.
+3. For provider outages, disable the affected provider or switch only to a configured provider. Keep user-facing configuration failures explicit.
+4. Rotate exposed keys at their source provider and update Secret Manager. Never paste key values into logs or issues.
+5. If anonymous-session access is suspected, treat the bearer capability as a credential and invalidate affected capabilities through a reviewed database operation. Do not log the session content.
+6. To reduce cloud spend, disable the GitHub deploy variable, set Cloud Run maximum instances to zero or delete the service only after confirming the impact, and review retained build images, logs, secrets, and database resources separately.
 
 ## Backup and recovery
 
-Use Render PostgreSQL's available backup/snapshot features and retain offsite exports encrypted with restricted access. Periodically rehearse restore into a separate database and validate users, sessions, citations, and collections before switching application traffic. The exact retention/restore capability depends on the selected Render plan; confirm it in the Render dashboard before launch.
+Use Neon’s plan-specific restore/export capabilities and retain encrypted offsite exports with restricted access. The Free plan currently documents limited instant-restore history and one manual snapshot; verify current availability and retention before relying on either as a backup. Periodically rehearse a restore into a separate database and validate users, sessions, citations, and collections before switching traffic. Do not assume backups are automatic or permanent on a free tier.
 
 ## Scaling limits
 
-Research currently executes in-process, and hourly throttles are process-local. Do not horizontally scale or depend on long-running jobs surviving deploy/restart until a durable queue/worker and shared rate limiter are introduced. Keep research concurrency and user-facing timeout expectations bounded.
+Research currently executes in-process; research and abuse throttles are process-local. Cloud Run deployments use max instances 1 in the provided workflow. Do not raise the maximum or depend on long-running jobs surviving a restart until durable queueing and shared rate limiting are added. Keep timeouts and concurrency bounded, and verify any longer research query against the Cloud Run timeout.
