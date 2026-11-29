@@ -188,7 +188,16 @@ export { VISUAL_MODES, EXPLANATION_DEPTHS };
 // like an upload, and run the full analysis pipeline on it. Throws honest
 // errors — the research flow relays them into the thread.
 export async function analyzeImageFromUrl(url: string, question?: string): Promise<{
-  summary: string; visible: string[]; inferred: string[]; uncertainties: string[]; ocrText: string; provider: string; model: string;
+  imageType: VisualAnalysisParsed["imageType"];
+  summary: string;
+  objects: Array<{ name: string; inferred: boolean }>;
+  regions: Array<{ label: string; kind: string; confidence?: number }>;
+  visible: string[];
+  inferred: string[];
+  uncertainties: string[];
+  ocrText: string;
+  provider: string;
+  model: string;
 }> {
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`the image could not be loaded (${res.status})`);
@@ -204,5 +213,16 @@ export async function analyzeImageFromUrl(url: string, question?: string): Promi
     width: dims.width, height: dims.height,
   });
   const ocrText = outcome.analysis.textRegions.map((t) => t.text).filter(Boolean).join("\n");
-  return { summary: outcome.analysis.summary, visible: outcome.analysis.visible, inferred: outcome.analysis.inferred, uncertainties: outcome.analysis.uncertainties, ocrText, provider: outcome.provider, model: outcome.model };
+  return {
+    imageType: outcome.analysis.imageType,
+    summary: outcome.analysis.summary,
+    objects: outcome.analysis.objects.map((object) => ({ name: object.name, inferred: object.inferred })),
+    regions: outcome.regions.map((region) => ({ label: region.label, kind: region.kind, confidence: region.confidence })),
+    visible: outcome.analysis.visible,
+    inferred: outcome.analysis.inferred,
+    uncertainties: outcome.analysis.uncertainties,
+    ocrText,
+    provider: outcome.provider,
+    model: outcome.model,
+  };
 }

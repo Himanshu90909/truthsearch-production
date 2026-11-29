@@ -316,6 +316,88 @@ function providerAvailable(provider: ProviderId) {
   return keyName ? Boolean(env(keyName)) : true;
 }
 
+export const MAX_GRAPH_AGENTS = 3;
+
+export type GraphModelInfo = {
+  id: string;
+  label: string;
+  provider: string;
+  family: string;
+  note: string;
+  reasoning: boolean;
+  vision: boolean;
+  image: boolean;
+  configured: boolean;
+};
+
+/**
+ * Return the curated Playground nodes and already-cached, verified discovery
+ * entries without making any network calls or billing/quota probes. `configured`
+ * only means the deployment has the required credential/endpoint; it does not
+ * claim the provider currently has quota or that the model will answer.
+ */
+export function graphModelCatalog(): GraphModelInfo[] {
+  const curated = CATALOG.map((model) => ({
+    id: model.id,
+    label: model.label,
+    provider: model.provider,
+    family: model.family,
+    note: model.note,
+    reasoning: model.reasoning,
+    vision: model.vision,
+    image: Boolean(model.image),
+    configured: providerAvailable(model.provider),
+  }));
+  const known = new Set(curated.map((model) => model.id));
+  const cached = Array.from(discoveryCache.entries()).flatMap(([provider, discovery]) =>
+    discovery.models
+      .filter((model) => !known.has(model.id))
+      .filter((model) => !VERIFIED_EXTRA[provider] || VERIFIED_EXTRA[provider]?.has(model.id))
+      .map((model) => ({
+        id: model.id,
+        label: model.label,
+        provider: model.provider,
+        family: model.family,
+        note: model.note,
+        reasoning: model.reasoning,
+        vision: model.vision,
+        image: Boolean(model.image),
+        configured: providerAvailable(model.provider),
+      })),
+  );
+  return [...curated, ...cached].slice(0, 80);
+}
+
+/** Run one text-only research perspective through an explicitly selected model. */
+export async function runGraphModelAgent(id: string, messages: Array<{ role: "system" | "user"; content: string }>) {
+  const model = graphModelCatalog().find((entry) => entry.id === id && !entry.image);
+  if (!model) throw new Error("Unknown or non-text Playground model.");
+  if (!model.configured) throw new Error(`${model.family} is not configured on this deployment.`);
+
+  const definition = CATALOG.find((entry) => entry.id === id && !entry.image)
+    || Array.from(discoveryCache.values()).flatMap((entry) => entry.models).find((entry) => entry.id === id && !entry.image);
+  if (!definition) throw new Error("The selected model is not available for research analysis.");
+  const provider = PROVIDERS[definition.provider];
+  const apiKey = provider.envKey ? env(provider.envKey) : "";
+  const startedAt = Date.now();
+  const response = await fetch(`${provider.baseUrl()}${provider.chatPath || "/chat/completions"}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify({ model: definition.id, messages, temperature: 0.2, top_p: 0.9, max_tokens: 512, stream: false }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`${model.family} returned HTTP ${response.status}.`);
+  const payload = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
+  const content = payload.choices?.[0]?.message?.content;
+  const output = typeof content === "string"
+    ? content.trim()
+    : Array.isArray(content)
+      ? content.map((part) => typeof part === "string" ? part : part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "").join("").trim()
+      : "";
+  if (!output) throw new Error(`${model.family} returned no analysis text.`);
+  return { id: definition.id, label: model.label, family: model.family, provider: model.provider, output: output.slice(0, 5000), latencyMs: Date.now() - startedAt };
+}
+
 export async function playgroundModels(): Promise<Array<PlaygroundModel & { available: boolean }>> {
   const discovered = (
     await Promise.all((Object.keys(PROVIDERS) as ProviderId[]).map(discoverProvider))

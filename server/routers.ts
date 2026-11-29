@@ -12,6 +12,7 @@ import { storagePut } from "./storage";
 import { buildModeQueries, classifyIntent, conductResearch, makeQueries, RESEARCH_MODES } from "./research";
 import { providerRegistry, providerStatuses, providersForIntent } from "./providers/registry";
 import { gnaniConfigured, gnaniSpeak, gnaniTranscribe, STT_LANGUAGES, TTS_LANGUAGES } from "./gnani";
+import { graphModelCatalog, MAX_GRAPH_AGENTS } from "./playground";
 
 const questionInput = z.object({ question: z.string().trim().min(8).max(1200) });
 
@@ -21,12 +22,12 @@ const questionInput = z.object({ question: z.string().trim().min(8).max(1200) })
 const SYNC_RESEARCH = process.env.SYNC_RESEARCH ? process.env.SYNC_RESEARCH === "true" : process.env.VERCEL === "1";
 
 import type { ResearchMode } from "./research";
-async function runResearch(id: number, question: string, userId: number | null, userAttachments: { contextText?: string; imageUrls?: string[]; imageDataUrls?: string[] } | undefined, mode: ResearchMode) {
+async function runResearch(id: number, question: string, userId: number | null, userAttachments: { contextText?: string; imageUrls?: string[]; imageDataUrls?: string[] } | undefined, mode: ResearchMode, options: { ultraResearch?: boolean; graphModelIds?: string[] } = {}) {
   const startedAt = Date.now();
   try {
     await updateSession(id, { status: "researching" });
     await addMessage(id, "system", "Research started. Progress reflects completed backend actions only.");
-    const result = await conductResearch(question, (progress) => { void addMessage(id, "system", `${progress.stage}: ${progress.detail}`); }, userAttachments, mode);
+    const result = await conductResearch(question, (progress) => { void addMessage(id, "system", `${progress.stage}: ${progress.detail}`); }, userAttachments, mode, options);
     for (const q of result.plan.queries) await addQuery(id, q, result.plan.providers.join(" + "), "searched", result.sources.length);
     const sourceIds: number[] = []; const passageIds: number[][] = [];
     for (const source of result.sources) { const sourceId = await addSource(id, source); sourceIds.push(sourceId); const ids: number[] = []; for (let i = 0; i < source.passages.length; i++) ids.push(await addPassage(sourceId, i, source.passages[i])); passageIds.push(ids); }
@@ -109,9 +110,46 @@ export const appRouter = router({
   }),
   research: router({
     providers: publicProcedure.query(() => ({ web: process.env.ENABLE_PAID_SEARCH === "true" && (process.env.SEARCH_PROVIDER === "brave" || process.env.SEARCH_PROVIDER === "tavily") ? process.env.SEARCH_PROVIDER : "duckduckgo", academic: process.env.ACADEMIC_SEARCH_PROVIDER || "arxiv", paidSearchEnabled: process.env.ENABLE_PAID_SEARCH === "true", configured: true, knowledge: providerStatuses() })),
+    graphModels: publicProcedure.query(() => graphModelCatalog()),
     health: publicProcedure.query(async () => { const statuses = providerStatuses(); const checks = await Promise.all(statuses.map(async (status) => { const provider = providerRegistry.get(status.name); if (!provider) return status; if (!status.enabled) return status; const healthy = await provider.healthCheck(); return { ...status, status: healthy ? "healthy" as const : "unavailable" as const, ...(healthy ? {} : { reason: "Health check failed or provider is rate limited." }) }; })); return checks; }),
     plan: publicProcedure.input(z.object({ question: questionInput.shape.question, mode: z.enum(RESEARCH_MODES).default("quick") })).query(({ input }) => { const intent = classifyIntent(input.question); return { queries: buildModeQueries(input.question, input.mode), mode: input.mode, intent, providers: providersForIntent(intent), bounded: true, maxRounds: Number(process.env.MAX_RESEARCH_ROUNDS || 3) }; }),
-    start: publicProcedure.input(z.object({ question: z.string().trim().min(8).max(1200), mode: z.enum(RESEARCH_MODES).default("quick"), contextText: z.string().max(60000).optional(), imageUrls: z.array(z.string().url().max(600)).max(4).optional(), imageDataUrls: z.array(z.string().regex(/^data:image\/(jpeg|png|webp);base64,/).max(1_600_000)).max(4).optional() })).mutation(async ({ input, ctx }) => { if (!checkRate(rateKey(ctx), ctx.user ? 40 : 8)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Hourly research limit reached. Sign in for more, or try again later." }); const anonymousToken = ctx.user ? undefined : newSessionToken(); const tokenHash = anonymousToken ? createHash("sha256").update(anonymousToken).digest("hex") : undefined; const id = await createSession(input.question, ctx.user?.id, tokenHash); void recordEvent("research.started", ctx.user?.id ?? null, { mode: input.mode }); const research = runResearch(id, input.question, ctx.user?.id ?? null, { contextText: input.contextText, imageUrls: input.imageUrls, imageDataUrls: input.imageDataUrls }, input.mode); if (SYNC_RESEARCH) await research; else void research; return { id, ...(anonymousToken ? { anonymousToken } : {}) }; }),
+    start: publicProcedure.input(z.object({
+      question: z.string().trim().min(8).max(1200),
+      mode: z.enum(RESEARCH_MODES).default("quick"),
+      contextText: z.string().max(60000).optional(),
+      imageUrls: z.array(z.string().url().max(600)).max(4).optional(),
+      imageDataUrls: z.array(z.string().regex(/^data:image\/(jpeg|png|webp);base64,/).max(1_600_000)).max(4).optional(),
+      ultraResearch: z.boolean().default(false),
+      graphModelIds: z.array(z.string().trim().min(1).max(160)).max(MAX_GRAPH_AGENTS).default([]),
+      graphSpendAcknowledged: z.boolean().default(false),
+    }).superRefine((input, ctx) => {
+      if (new Set(input.graphModelIds).size !== input.graphModelIds.length) {
+        ctx.addIssue({ code: "custom", path: ["graphModelIds"], message: "Choose each model node only once." });
+      }
+      if (input.graphModelIds.length && !input.ultraResearch) {
+        ctx.addIssue({ code: "custom", path: ["graphModelIds"], message: "Enable Ultra Research before selecting Playground reviewer nodes." });
+      }
+      if (input.graphModelIds.length && !input.graphSpendAcknowledged) {
+        ctx.addIssue({ code: "custom", path: ["graphSpendAcknowledged"], message: "Confirm provider pricing/quota before running selected model nodes." });
+      }
+      if (input.mode === "image" && input.ultraResearch) {
+        ctx.addIssue({ code: "custom", path: ["ultraResearch"], message: "Ultra research graph is unavailable in image-generation mode." });
+      }
+    })).mutation(async ({ input, ctx }) => {
+      if (!checkRate(rateKey(ctx), ctx.user ? 40 : 8)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Hourly research limit reached. Sign in for more, or try again later." });
+      if (input.graphModelIds.length) {
+        const configured = new Set(graphModelCatalog().filter((model) => model.configured && !model.image).map((model) => model.id));
+        if (input.graphModelIds.some((id) => !configured.has(id))) throw new TRPCError({ code: "BAD_REQUEST", message: "One or more selected model nodes are not configured for research on this deployment." });
+        if (!checkRate(`${rateKey(ctx)}:graph`, 3)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Ultra graph model-call limit reached. Try again later." });
+      }
+      const anonymousToken = ctx.user ? undefined : newSessionToken();
+      const tokenHash = anonymousToken ? createHash("sha256").update(anonymousToken).digest("hex") : undefined;
+      const id = await createSession(input.question, ctx.user?.id, tokenHash);
+      void recordEvent("research.started", ctx.user?.id ?? null, { mode: input.mode, ultraResearch: input.ultraResearch, graphAgents: input.graphModelIds.length });
+      const research = runResearch(id, input.question, ctx.user?.id ?? null, { contextText: input.contextText, imageUrls: input.imageUrls, imageDataUrls: input.imageDataUrls }, input.mode, { ultraResearch: input.ultraResearch, graphModelIds: input.graphModelIds });
+      if (SYNC_RESEARCH) await research; else void research;
+      return { id, ...(anonymousToken ? { anonymousToken } : {}) };
+    }),
     list: publicProcedure.input(z.object({ limit: z.number().int().min(1).max(100).optional() }).optional()).query(({ input, ctx }) => ctx.user ? listSessions(ctx.user.id, input?.limit || 30) : []),
     get: publicProcedure.input(z.object({ id: z.number().int().positive(), anonymousToken: z.string().min(40).max(100).optional() })).query(({ input, ctx }) => getSession(input.id, ctx.user?.id ?? null, input.anonymousToken ? createHash("sha256").update(input.anonymousToken).digest("hex") : undefined)),
     attachImage: publicProcedure.input(z.object({ filename: z.string().trim().min(1).max(200), dataUrl: z.string().regex(/^data:image\/(jpeg|png|webp);base64,/).max(7_500_000) })).mutation(async ({ input, ctx }) => { if (!checkRate(rateKey(ctx), ctx.user ? 60 : 12)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Image upload limit reached. Try again later." }); try { const meta = input.dataUrl.slice(0, input.dataUrl.indexOf(",")); const mime = meta.slice(5, meta.indexOf(";")); const buffer = Buffer.from(input.dataUrl.slice(input.dataUrl.indexOf(",") + 1), "base64"); if (buffer.byteLength > 5 * 1024 * 1024) throw new Error("Image is larger than the 5 MB upload limit."); const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg"; const { url } = await storagePut(`attachments/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`, new Uint8Array(buffer), mime); return { url }; } catch (error) { throw new Error(error instanceof Error ? error.message : "Image upload failed. Try another image."); } }),
