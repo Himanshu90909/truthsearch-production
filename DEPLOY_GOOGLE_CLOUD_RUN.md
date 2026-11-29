@@ -31,7 +31,7 @@ Add these **Actions secrets**:
 
 Create a Secret Manager secret named `truthsearch-database-url` containing the Neon connection URL. Grant the Cloud Run runtime identity access to this secret. Grant GitHub's deploy identity only the permissions needed for Cloud Build/source deployment, Cloud Run service updates, Artifact Registry, and `iam.serviceAccounts.actAs` on the runtime identity. Scope the identity provider condition to repository `Himanshu90909/truthsearch-production` and branch `refs/heads/main`.
 
-The workflow runs frozen install, TypeScript, tests, and build on pull requests and pushes to `main`. Cloud deployment runs only after those checks pass, only on a push to `main`, and only when `ENABLE_CLOUD_RUN_DEPLOY` is exactly `true`. It uses `gcloud run deploy --source .`, the repository Dockerfile, request-based billing, zero minimum instances, one maximum instance, 1 vCPU, 2 GiB RAM, and a 300-second request timeout. Actual free-tier eligibility is not guaranteed by these settings; monitor resources and quotas.
+The workflow runs frozen install, TypeScript, tests, and build on pull requests and pushes to `main`. Automatic Cloud Run deployment runs only after those checks pass, only on a push to `main`, and only when `ENABLE_CLOUD_RUN_DEPLOY` is exactly `true`. For a one-off manual deployment, run the workflow from the `main` branch in GitHub Actions and explicitly set the required `deploy` input to `true`; it defaults to `false`. It uses `gcloud run deploy --source .`, the repository Dockerfile, request-based billing, zero minimum instances, one maximum instance, 1 vCPU, 2 GiB RAM, and a 300-second request timeout. Actual free-tier eligibility is not guaranteed by these settings; monitor resources and quotas.
 
 ## Manual deployment
 
