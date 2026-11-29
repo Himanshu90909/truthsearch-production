@@ -19,14 +19,14 @@
 | Check | Result | Reason |
 |---|---|---|
 | Docker image build | NOT RUN | Docker and Podman are not installed in this execution environment. |
-| GitHub Actions workflow execution | NOT RUN | Workflow file was authored but not run on GitHub. No GCP variables/secrets were configured. |
-| Cloud Run deployment or public URL smoke test | NOT RUN | No Google Cloud CLI/configuration or authorized project is available; no billing was enabled. |
+| GitHub Actions CI | PASS | Run `46267331431` on commit `78d0486` passed frozen install, TypeScript check, all tests, and production build. |
+| Cloud Run deployment or public URL smoke test | BLOCKED | Manual run `46267435760` passed verification but failed at Google authentication because `GCP_WORKLOAD_IDENTITY_PROVIDER` was empty or unavailable to the workflow. The `gcloud run deploy` step did not run; no URL was produced. |
 | PostgreSQL/Neon connectivity, schema bootstrap, or migration test | NOT RUN | No `DATABASE_URL` or disposable database is available. |
 | Registration/login/logout against PostgreSQL, cross-user isolation, and restart persistence | NOT RUN | Requires the unavailable DB-backed deployment. Existing unit tests cover only local in-memory lifecycle and ownership helpers. |
 | Live provider/search/citation verification | NOT RUN | No external API was exercised. Unit tests do not demonstrate provider uptime, a real synthesis response, or claim entailment. |
 | Mobile browser responsiveness | NOT RUN | No browser-based device-width test was run. |
 | Lint | NOT CONFIGURED | `package.json` has no lint command or lint tool; TypeScript checking is reported separately and is not described as lint. |
-| GitHub Actions YAML syntax | PASS | Prettier's YAML parser successfully parsed the workflow and its formatting check passed. GitHub event/permission semantics still require a first workflow run. |
+| GitHub Actions YAML syntax and dispatch | PASS | Prettier parsed the workflow; GitHub ran the push and manual-dispatch events. The dispatch reached the Google authentication step; deployment remains blocked by the missing/unavailable WIF provider secret noted above. |
 
 ## Build warnings and known gaps
 

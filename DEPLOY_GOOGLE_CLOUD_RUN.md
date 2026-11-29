@@ -6,7 +6,7 @@ This repository includes a Node 22 Dockerfile that builds the existing React fro
 
 Cloud Run has a monthly free usage allowance. Request-based billing currently includes 180,000 vCPU-seconds, 360,000 GiB-seconds, and 2 million requests per billing account/month (region/pricing rules apply). Usage above the allowance is billed. Google Cloud's deployment quickstart requires project billing to be enabled, so this is not a guaranteed ₹0 deployment. Other Google Cloud resources used to build/store/deploy the container or transfer data can also have separate limits or charges. Review the current pricing page and configure budget alerts before enabling deployment. A budget alert is not a hard spending cap. [1] [2]
 
-No Google Cloud project or Neon connection is configured in this task, so deployment has not been attempted and no URL is available. The GitHub deploy job is intentionally **off by default**. Do not turn it on unless you accept Google Cloud billing terms and have reviewed the project's billing controls.
+No public Cloud Run URL has been verified. GitHub Actions run `46267435760` passed verification but failed at Google authentication because `GCP_WORKLOAD_IDENTITY_PROVIDER` was empty or unavailable to the workflow; the `gcloud run deploy` step did not run, so this workflow created or updated no Cloud Run service. Automatic push deployment remains gated by `ENABLE_CLOUD_RUN_DEPLOY=true`; one-off manual dispatch requires explicitly setting `deploy=true`. Do not deploy unless you accept Google Cloud billing terms and have reviewed the project's billing controls.
 
 ## Prerequisites
 
@@ -54,7 +54,7 @@ gcloud run deploy truthsearch \
   --set-secrets DATABASE_URL=truthsearch-database-url:latest
 ```
 
-This command creates or updates a public service and may incur charges. It was not executed in this task.
+This direct shell command creates or updates a public service and may incur charges. It was not executed; the GitHub Actions attempt failed before invoking `gcloud run deploy`.
 
 ## Post-deploy verification
 
