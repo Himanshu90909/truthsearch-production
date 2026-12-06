@@ -15,6 +15,7 @@ export type SourceRecord = SearchHit & { canonicalUrl: string; domain: string; s
 export type EvidenceRecord = { claim: string; quote: string; url: string; title: string; supportScore: number; qualityScore: number; sourceId: number };
 
 const env = (key: string) => process.env[key]?.trim();
+import { keyPool, poolFetch } from "./keyPool";
 const maxQueries = Math.min(Number(env("MAX_SEARCH_QUERIES") || 8), 20);
 const maxSources = Math.min(Number(env("MAX_SOURCES") || 24), 50);
 
@@ -333,6 +334,9 @@ type ProviderConfig = {
   name: string;
   endpoint: string;
   apiKey: string;
+  // Optional extra credentials for the same provider (NVIDIA_API_KEY_2, ...).
+  // When present, a request that fails on auth/quota rotates to the next key.
+  apiKeys?: string[];
   models: Record<"vision" | "code" | "general", string[]>;
   // Extra request-body fields merged into the OpenAI-compatible payload
   // (e.g. NIM's chat_template_kwargs). Ignored by providers that don't set it.
@@ -344,6 +348,22 @@ type ProviderConfig = {
   // "length" or an unbalanced code fence) instead of returning a half file.
   continueOnTruncation?: boolean;
 };
+
+let keyCursor = 0;
+
+/**
+ * Round-robin across every credential configured for a provider. With one key
+ * this is the same string as before; with several, consecutive attempts (the
+ * retry loop below, continuation rounds) land on different keys, so a key that
+ * is revoked, out of credit or rate limited cannot take the answer down.
+ */
+function nextKey(provider: ProviderConfig): string {
+  const keys = provider.apiKeys?.length ? provider.apiKeys : [provider.apiKey];
+  if (keys.length === 1) return keys[0];
+  const key = keys[keyCursor % keys.length];
+  keyCursor = (keyCursor + 1) % keys.length;
+  return key;
+}
 
 export function synthesisProviders(): ProviderConfig[] {
   const providers: ProviderConfig[] = [];
@@ -409,7 +429,8 @@ export function synthesisProviders(): ProviderConfig[] {
   // omni-modal Nemotron 3 Nano Omni for vision (it accepts image_url input).
   // NVIDIA_MODEL pins a specific model; per-kind overrides
   // (NVIDIA_MODEL_VISION / _CODE / _GENERAL) are honored too.
-  const nvidiaKey = env("NVIDIA_API_KEY");
+  const nvidiaKeys = keyPool("NVIDIA_API_KEY");
+  const nvidiaKey = nvidiaKeys[0];
   if (nvidiaKey) {
     const nvidiaBase = (env("NVIDIA_BASE_URL") || "https://integrate.api.nvidia.com/v1").replace(/\/+$/, "").replace(/\/v1$/, "");
     const nvidiaDefaultModel = env("NVIDIA_MODEL") || "nvidia/nemotron-3-ultra-550b-a55b";
@@ -417,6 +438,7 @@ export function synthesisProviders(): ProviderConfig[] {
       name: "nvidia",
       endpoint: `${nvidiaBase}/v1/chat/completions`,
       apiKey: nvidiaKey,
+      apiKeys: nvidiaKeys,
       models: {
         vision: [env("NVIDIA_MODEL_VISION") || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"],
         code: [env("NVIDIA_MODEL_CODE") || nvidiaDefaultModel],
@@ -662,7 +684,7 @@ async function continueTruncatedAnswer(args: {
     try {
       const res = await fetch(provider.endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${nextKey(provider)}` },
         body: JSON.stringify({
           model,
           messages: [
@@ -722,7 +744,7 @@ export async function callSynthesisLLM(params: Parameters<typeof invokeLLM>[0], 
         try {
           const res = await fetch(provider.endpoint, {
             method: "POST",
-            headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
+            headers: { "content-type": "application/json", authorization: `Bearer ${nextKey(provider)}` },
             body: JSON.stringify({
               model,
               messages: params.messages,

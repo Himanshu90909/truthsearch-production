@@ -12,6 +12,7 @@
  * deployment, so the picker degrades gracefully on forks without keys.
  */
 import { raw } from "express";
+import { keyPool, keyPoolConfigured, isKeyFailure } from "./keyPool";
 import type { Express, Request, Response } from "express";
 
 const env = (key: string) => process.env[key]?.trim();
@@ -22,6 +23,39 @@ function withV1(base: string) {
 }
 
 type ProviderId = "inception" | "nvidia" | "freellm" | "hf" | "astraflow" | "atlas" | "pollinations" | "openai" | "fal" | "google" | "gemini" | "evon" | "groq" | "openrouter" | "cerebras" | "qwenlocal" | "metaapi";
+
+// Providers that can be given more than one credential (NVIDIA_API_KEY,
+// NVIDIA_API_KEY_2, ...) resolve the whole pool, so a key that is revoked, out
+// of credit or rate limited rotates to the next one instead of failing the
+// feature. Single-key providers behave exactly as before.
+function providerKeys(id: ProviderId): string[] {
+  const name = PROVIDERS[id].envKey;
+  return name ? keyPool(name) : [""];
+}
+
+/** POST to a provider, trying every configured credential before giving up. */
+async function providerFetch(
+  id: ProviderId,
+  url: string,
+  payload: unknown,
+  signal: AbortSignal,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
+  const keys = providerKeys(id);
+  let last: Response | null = null;
+  for (const key of keys) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}), ...extraHeaders },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (res.ok || !isKeyFailure(res.status)) return res;
+    try { await res.text(); } catch { /* drain */ }
+    last = res;
+  }
+  return last as Response;
+}
 
 const PROVIDERS: Record<ProviderId, { baseUrl: () => string; envKey?: string; family: string; chatPath?: string }> = {
   inception: { baseUrl: () => withV1(env("INCEPTION_BASE_URL") || "https://api.inceptionlabs.ai/v1"), envKey: "INCEPTION_API_KEY", family: "Inception Labs" },
@@ -235,10 +269,15 @@ async function discoverProvider(provider: ProviderId): Promise<PlaygroundModel[]
   const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
   let models: PlaygroundModel[] = [];
   try {
-    const res = await fetch(`${PROVIDERS[provider].baseUrl()}/models`, {
-      headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), accept: "application/json" },
-      signal: controller.signal,
-    });
+    let res: Response | null = null;
+    for (const candidate of (key ? keyPool(String(keyName)) : [""])) {
+      res = await fetch(`${PROVIDERS[provider].baseUrl()}/models`, {
+        headers: { ...(candidate ? { authorization: `Bearer ${candidate}` } : {}), accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (res.ok || !isKeyFailure(res.status)) break;
+    }
+    if (!res) throw new Error("no credential configured");
     discoveryStatus[provider] = `http ${res.status}`;
     if (res.ok) {
       const payload: unknown = await res.json();
@@ -344,7 +383,7 @@ function providerAvailable(provider: ProviderId) {
   const keyName = PROVIDERS[provider].envKey;
   if (provider === "evon") return Boolean(env("EVON_BASE_URL") && env("EVON_API_KEY"));
   if (provider === "qwenlocal") return Boolean(env("QWEN_LOCAL_BASE_URL"));
-  return keyName ? Boolean(env(keyName)) : true;
+  return keyName ? keyPoolConfigured(keyName) : true;
 }
 
 export const MAX_GRAPH_AGENTS = 3;
@@ -409,14 +448,13 @@ export async function runGraphModelAgent(id: string, messages: Array<{ role: "sy
     || Array.from(discoveryCache.values()).flatMap((entry) => entry.models).find((entry) => entry.id === id && !entry.image);
   if (!definition) throw new Error("The selected model is not available for research analysis.");
   const provider = PROVIDERS[definition.provider];
-  const apiKey = provider.envKey ? env(provider.envKey) : "";
   const startedAt = Date.now();
-  const response = await fetch(`${provider.baseUrl()}${provider.chatPath || "/chat/completions"}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-    body: JSON.stringify({ model: definition.id, messages, temperature: 0.2, top_p: 0.9, max_tokens: 512, stream: false }),
-    signal: AbortSignal.timeout(15_000),
-  });
+  const response = await providerFetch(
+    definition.provider,
+    `${provider.baseUrl()}${provider.chatPath || "/chat/completions"}`,
+    { model: definition.id, messages, temperature: 0.2, top_p: 0.9, max_tokens: 512, stream: false },
+    AbortSignal.timeout(15_000),
+  );
   if (!response.ok) throw new Error(`${model.family} returned HTTP ${response.status}.`);
   const payload = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
   const content = payload.choices?.[0]?.message?.content;
@@ -555,8 +593,7 @@ async function handleImage(req: Request, res: Response) {
     return;
   }
   const provider = PROVIDERS[model.provider];
-  const apiKey = provider.envKey ? env(provider.envKey) : "";
-  if (provider.envKey && !apiKey) {
+  if (provider.envKey && !providerKeys(model.provider).some(Boolean)) {
     res.status(503).json({ error: `${model.label} is not configured on this deployment (${provider.envKey} missing).` });
     return;
   }
@@ -690,8 +727,7 @@ async function handleChat(req: Request, res: Response) {
   }
 
   const provider = PROVIDERS[model.provider];
-  const apiKey = provider.envKey ? env(provider.envKey) : "";
-  if (provider.envKey && !apiKey) {
+  if (provider.envKey && !providerKeys(model.provider).some(Boolean)) {
     res.status(503).json({ error: `${model.family} is not configured on this deployment (${provider.envKey} missing).` });
     return;
   }
@@ -742,12 +778,12 @@ async function handleChat(req: Request, res: Response) {
 
   let upstream: Awaited<ReturnType<typeof fetch>>;
   try {
-    upstream = await fetch(`${provider.baseUrl()}${provider.chatPath || "/chat/completions"}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+    upstream = await providerFetch(
+      model.provider,
+      `${provider.baseUrl()}${provider.chatPath || "/chat/completions"}`,
+      payload,
+      controller.signal,
+    );
   } catch (error) {
     clearTimeout(timer);
     const timedOut = controller.signal.aborted;
