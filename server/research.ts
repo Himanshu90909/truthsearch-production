@@ -8,7 +8,7 @@ import { providerRegistry, providersForIntent } from "./providers/registry";
 import { graphModelCatalog, MAX_GRAPH_AGENTS, runGraphModelAgent } from "./playground";
 import { buildResearchGraph, type GraphAgentInput, type GraphImageInput } from "./researchGraph";
 
-export type ProviderName = "duckDuckGo" | "brave" | "tavily" | "semanticScholar" | "crossref" | "openalex" | "europePmc" | "wikipedia" | "arxiv" | "github" | "stackExchange" | "openLibrary" | "wikidata" | "worldBank" | "dataGov";
+export type ProviderName = "duckDuckGo" | "brave" | "tavily" | "perplexity" | "semanticScholar" | "crossref" | "openalex" | "europePmc" | "wikipedia" | "arxiv" | "github" | "stackExchange" | "openLibrary" | "wikidata" | "worldBank" | "dataGov";
 export type ResearchProgress = { stage: string; detail: string; at: number };
 export type SearchHit = { title: string; url: string; snippet: string; published?: string; author?: string; provider: ProviderName };
 export type SourceRecord = SearchHit & { canonicalUrl: string; domain: string; sourceType: string; qualityScore: number; content: string; passages: string[]; relevance?: number };
@@ -172,6 +172,36 @@ export async function searchProvider(provider: ProviderName, query: string): Pro
   if (knowledgeProvider) {
     const results = await knowledgeProvider.search(query, 10);
     return results.map((result) => ({ title: result.title, url: result.url, snippet: result.snippet, published: result.published, author: result.author, provider }));
+  }
+  if (provider === "perplexity") {
+    // General web search without a dedicated search subscription: OpenRouter's
+    // Perplexity Sonar models actually browse the web and return url_citation
+    // annotations, so the pipeline still gets real, fetchable sources.
+    const key = env("OPENROUTER_API_KEY");
+    if (!key) throw new Error("Web search is unavailable: OPENROUTER_API_KEY is not configured.");
+    const base = (env("OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+    const res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: env("SEARCH_MODEL") || "perplexity/sonar",
+        messages: [{ role: "user", content: `Find the most authoritative current sources about: ${query}` }],
+        max_tokens: 500,
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) throw new Error(`Web search returned HTTP ${res.status}`);
+    const payload = await res.json() as {
+      choices?: Array<{ message?: { content?: string; annotations?: Array<{ url_citation?: { url?: string; title?: string } }> } }>;
+    };
+    const message = payload.choices?.[0]?.message;
+    const answer = typeof message?.content === "string" ? message.content : "";
+    const seen = new Set<string>();
+    return (message?.annotations || [])
+      .map((a) => ({ url: String(a?.url_citation?.url || ""), title: String(a?.url_citation?.title || "") }))
+      .filter((x) => /^https?:\/\//.test(x.url) && !seen.has(x.url) && Boolean(seen.add(x.url)))
+      .slice(0, 10)
+      .map((x) => ({ title: x.title || x.url, url: x.url, snippet: answer.slice(0, 400), provider }));
   }
   if (provider === "duckDuckGo") {
     // Keyless general-web search: DuckDuckGo's HTML endpoint needs no API key,
@@ -1051,7 +1081,11 @@ export async function conductResearch(question: string, onProgress: (p: Research
   if (options.ultraResearch && mode === "quick") mode = "deep";
   const requested = env("SEARCH_PROVIDER");
   const paidEnabled = env("ENABLE_PAID_SEARCH") === "true";
-  const primary = (paidEnabled && (requested === "brave" || requested === "tavily") ? requested : "duckDuckGo") as ProviderName;
+  const paidSearch = paidEnabled && (requested === "brave" || requested === "tavily");
+  // DuckDuckGo's keyless HTML endpoint now answers bot challenges instead of
+  // results, so it is the last resort: when an OpenRouter key exists, the
+  // primary web provider is Perplexity Sonar through OpenRouter.
+  const primary = (paidSearch ? requested : env("OPENROUTER_API_KEY") ? "perplexity" : "duckDuckGo") as ProviderName;
   const academic = (env("ACADEMIC_SEARCH_PROVIDER") || "arxiv") as ProviderName;
   const extraProviders = providersForIntent(intent) as ProviderName[];
   onProgress({ stage: "planning", detail: `Bounded research plan created for ${intent.replace("_", " ")} intent`, at: Date.now() });
@@ -1075,11 +1109,17 @@ export async function conductResearch(question: string, onProgress: (p: Research
   const failures = settled.filter((x): x is PromiseRejectedResult => x.status === "rejected").map((x) => x.reason instanceof Error ? x.reason.message : "Provider failed");
   if (failures.length) onProgress({ stage: "provider-warning", detail: `${failures.length} provider request(s) unavailable; continuing only with completed live results`, at: Date.now() });
   let hits = settled.filter((x): x is PromiseFulfilledResult<SearchHit[]> => x.status === "fulfilled").flatMap((x) => x.value);
-  if (primary === "duckDuckGo" && !hits.length) {
-    // Keyless web search came back empty — fall back to the Wikipedia API so
-    // the research still has live sources.
-    onProgress({ stage: "provider-warning", detail: "Keyless web search returned no results; falling back to Wikipedia search", at: Date.now() });
-    try { hits = await searchProvider("wikipedia", compactFallbackQuery(queries[0])); } catch { hits = []; }
+  if (!hits.length) {
+    // No web results at all: fall back to keyless encyclopedic and academic
+    // providers so a run never ends with zero live sources.
+    onProgress({ stage: "provider-warning", detail: "Web search returned no results; falling back to Wikipedia, OpenAlex and Europe PMC", at: Date.now() });
+    const fallbackQuery = compactFallbackQuery(queries[0]);
+    const rescued = await Promise.allSettled([
+      searchProvider("wikipedia", fallbackQuery),
+      searchProvider("openalex", queries[0]),
+      searchProvider("europePmc", queries[0]),
+    ]);
+    hits = rescued.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   }
   if (!hits.length) onProgress({ stage: "provider-warning", detail: `All live providers were unavailable (${failures.join("; ") || "no results"}). The model will answer from its own knowledge, clearly labeled.`, at: Date.now() });
   const unique = Array.from(new Map(hits.filter((x) => x.url).map((x) => { try { return [canonicalizeUrl(x.url), x] as const; } catch { return [x.url, x] as const; } })).values()).slice(0, Math.min(modeCfg.sourceCap, maxSources));
