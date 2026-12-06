@@ -49,7 +49,7 @@ const PROVIDERS: Record<ProviderId, { baseUrl: () => string; envKey?: string; fa
   // an HF Inference Endpoint) is pointed at by QWEN_LOCAL_BASE_URL.
   qwenlocal: { baseUrl: () => (env("QWEN_LOCAL_BASE_URL") || "").replace(/\/+$/, ""), envKey: "QWEN_LOCAL_API_KEY", family: "Qwen (self-hosted)" },
   groq: { baseUrl: () => (env("GROQ_BASE_URL") || "https://api.groq.com/openai/v1").replace(/\/+$/, ""), envKey: "GROQ_API_KEY", family: "Qwen on Groq" },
-  openrouter: { baseUrl: () => (env("OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1").replace(/\/+$/, ""), envKey: "OPENROUTER_API_KEY", family: "Qwen on OpenRouter" },
+  openrouter: { baseUrl: () => (env("OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1").replace(/\/+$/, ""), envKey: "OPENROUTER_API_KEY", family: "OpenRouter" },
   cerebras: { baseUrl: () => (env("CEREBRAS_BASE_URL") || "https://api.cerebras.ai/v1").replace(/\/+$/, ""), envKey: "CEREBRAS_API_KEY", family: "Qwen on Cerebras" },
   evon: { baseUrl: () => (env("EVON_BASE_URL") || "").replace(/\/+$/, ""), envKey: "EVON_API_KEY", family: "Gnani" },
   // Meta Model API (the Llama API successor): Muse Wonder, Muse Spark and Muse
@@ -78,7 +78,7 @@ const CATALOG: PlaygroundModel[] = [
   { id: "gnani/gnani-evon-v3.3-30B-A3B", provider: "evon", label: "Evon v3.3 30B", family: "Gnani", note: "Indic MoE, self-hosted", reasoning: true, vision: false, maxOutput: 32768 },
   { id: "Qwen/Qwen3.8-27B", provider: "qwenlocal", label: "Qwen3.8 27B", family: "Qwen (self-hosted)", note: "27B, multimodal vision", reasoning: true, vision: true, maxOutput: 16384 },
   { id: "qwen/qwen3-32b", provider: "groq", label: "Qwen3 32B", family: "Qwen on Groq", note: "free tier, fast", reasoning: false, vision: false, maxOutput: 8192 },
-  { id: "qwen/qwen3-235b-a22b:free", provider: "openrouter", label: "Qwen3 235B (free)", family: "Qwen on OpenRouter", note: "free tier", reasoning: true, vision: false, maxOutput: 8192 },
+  { id: "qwen/qwen3-235b-a22b:free", provider: "openrouter", label: "Qwen3 235B (free)", family: "OpenRouter", note: "free tier", reasoning: true, vision: false, maxOutput: 8192 },
   { id: "qwen-3-32b", provider: "cerebras", label: "Qwen3 32B", family: "Qwen on Cerebras", note: "free tier, very fast", reasoning: false, vision: false, maxOutput: 8192 },
   // Every Muse id this key can actually chat on (probed 2026-11-10): 7 of the
   // 10 advertised. sam-3.1, muse-image-1.0 and muse-voice-transcribe-1.0 only
@@ -127,7 +127,6 @@ const VERIFIED_EXTRA: Partial<Record<ProviderId, Set<string>>> = {
   inception: new Set<string>(),
   gemini: new Set<string>(),
   groq: new Set<string>(),
-  openrouter: new Set<string>(),
   cerebras: new Set<string>(),
   // Meta also lists sam-3.1, muse-image and muse-voice-transcribe, which are not
   // chat models, so only the hand-curated Muse set is offered here.
@@ -137,6 +136,9 @@ const VERIFIED_EXTRA: Partial<Record<ProviderId, Set<string>>> = {
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 6000;
 const DISCOVERY_LIMIT = 40;
+// OpenRouter is a real aggregator (464 chat models at the time of writing), not a
+// free-trial gateway: list its whole catalogue instead of the first 40.
+const DISCOVERY_LIMITS: Partial<Record<ProviderId, number>> = { openrouter: 700 };
 const SKIP_MODEL = /(embed|whisper|tts|speech|audio|dall|stable-diffusion|sdxl|flux|rerank|moderation|guard|ocr|fuyu|deplot|kosmos|detector|calibration|diffusion|reward|classifier|safety)/i;
 const VISION_HINT = /(vision|--vl|-vl\b|llava|pixtral|gemma-?3|omni|multimodal)/i;
 const REASONING_HINT = /(think|reason|r1\b|qwq|o1|o3|deepseek-r)/i;
@@ -239,20 +241,41 @@ async function discoverProvider(provider: ProviderId): Promise<PlaygroundModel[]
            []);
       const seen = new Set<string>();
       discoveryStatus[provider] = `http ${res.status}, ${raw.length} entries`;
-      models = (raw as Array<{ id?: string; name?: string }>)
-        .map((item) => String(item?.id || item?.name || "").trim())
-        .filter((id) => id && !SKIP_MODEL.test(id) && !seen.has(id) && seen.add(id))
-        .slice(0, DISCOVERY_LIMIT)
-        .map((id) => ({
-          id,
-          provider,
-          label: labelFor(id),
-          family: PROVIDERS[provider].family,
-          note: "free tier",
-          reasoning: REASONING_HINT.test(id),
-          vision: VISION_HINT.test(id),
-          maxOutput: 8192,
-        }));
+      type RawModel = {
+        id?: string;
+        name?: string;
+        pricing?: { prompt?: string; completion?: string };
+        top_provider?: { max_completion_tokens?: number | null };
+        architecture?: { input_modalities?: string[] };
+      };
+      const entries = (raw as RawModel[]).filter((item) => {
+        const id = String(item?.id || item?.name || "").trim();
+        return Boolean(id) && !SKIP_MODEL.test(id) && !seen.has(id) && Boolean(seen.add(id));
+      });
+      models = entries
+        .slice(0, DISCOVERY_LIMITS[provider] ?? DISCOVERY_LIMIT)
+        .map((item) => {
+          const id = String(item.id || item.name || "").trim();
+          const promptPrice = Number(item.pricing?.prompt ?? NaN);
+          const completionPrice = Number(item.pricing?.completion ?? NaN);
+          const priced = Number.isFinite(promptPrice) && Number.isFinite(completionPrice);
+          const note = !priced
+            ? (provider === "openrouter" ? "OpenRouter" : "free tier")
+            : promptPrice === 0 && completionPrice === 0
+              ? "free"
+              : `$${(promptPrice * 1e6).toFixed(2)}/M in · $${(completionPrice * 1e6).toFixed(2)}/M out`;
+          const modalities = item.architecture?.input_modalities || [];
+          return {
+            id,
+            provider,
+            label: labelFor(id),
+            family: PROVIDERS[provider].family,
+            note,
+            reasoning: REASONING_HINT.test(id),
+            vision: VISION_HINT.test(id) || modalities.includes("image"),
+            maxOutput: Math.min(Number(item.top_provider?.max_completion_tokens) || 8192, 32768),
+          };
+        });
     }
   } catch (error) {
     discoveryStatus[provider] = `error: ${String((error as Error)?.message || error).slice(0, 80)}`;
