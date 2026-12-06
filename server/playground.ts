@@ -108,6 +108,14 @@ const CATALOG: PlaygroundModel[] = [
   { id: "meta/llama-3.2-90b-vision-instruct", provider: "nvidia", label: "Llama 3.2 90B Vision", family: "Meta", note: "reads images and documents by sight", reasoning: false, vision: true, maxOutput: 4096 },
   { id: "meta/muse-glimmer-30b", provider: "nvidia", label: "Muse Glimmer 30B", family: "Meta", note: "30B, thinking", reasoning: true, vision: false, maxOutput: 8192 },
   { id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", provider: "nvidia", label: "Nemotron 3 Nano Omni", family: "NVIDIA NIM", note: "small, multimodal, thinking", reasoning: true, vision: true, maxOutput: 8192 },
+  // Verified against this account's NIM key on 2026-12-06 with a live 1-token
+  // chat call. The rest of the 32 published ids either 404 (not served to this
+  // account), need a different endpoint (embeddings, safety, extraction), or
+  // were temporarily overloaded at probe time.
+  { id: "stepfun-ai/step-5-preview", provider: "nvidia", label: "Step 5 Preview", family: "NVIDIA NIM", note: "StepFun preview, answers fast", reasoning: true, vision: false, maxOutput: 8192 },
+  { id: "thinkingmachines/inkling-2-small", provider: "nvidia", label: "Inkling 2 Small", family: "NVIDIA NIM", note: "small Thinking Machines model", reasoning: true, vision: false, maxOutput: 8192 },
+  { id: "poolside/laguna-xs-2.1", provider: "nvidia", label: "Laguna XS 2.1", family: "NVIDIA NIM", note: "Poolside coding model", reasoning: false, vision: false, maxOutput: 8192 },
+  { id: "nvidia/riva-translate-4b-instruct-v2", provider: "nvidia", label: "Riva Translate 4B", family: "NVIDIA NIM", note: "translation-focused instruct model", reasoning: false, vision: false, maxOutput: 4096 },
 ];
 
 // ---------------------------------------------------------------------------
