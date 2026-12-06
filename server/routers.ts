@@ -14,7 +14,7 @@ import { providerRegistry, providerStatuses, providersForIntent } from "./provid
 import { gnaniConfigured, gnaniSpeak, gnaniTranscribe, STT_LANGUAGES, TTS_LANGUAGES } from "./gnani";
 import { graphModelCatalog, MAX_GRAPH_AGENTS } from "./playground";
 
-const questionInput = z.object({ question: z.string().trim().min(8).max(1200) });
+const questionInput = z.object({ question: z.string().trim().min(1).max(1200) });
 
 // On serverless hosts (Vercel) background promises die when the response is
 // sent, so research runs synchronously there by default. SYNC_RESEARCH=false forces
@@ -114,7 +114,7 @@ export const appRouter = router({
     health: publicProcedure.query(async () => { const statuses = providerStatuses(); const checks = await Promise.all(statuses.map(async (status) => { const provider = providerRegistry.get(status.name); if (!provider) return status; if (!status.enabled) return status; const healthy = await provider.healthCheck(); return { ...status, status: healthy ? "healthy" as const : "unavailable" as const, ...(healthy ? {} : { reason: "Health check failed or provider is rate limited." }) }; })); return checks; }),
     plan: publicProcedure.input(z.object({ question: questionInput.shape.question, mode: z.enum(RESEARCH_MODES).default("quick") })).query(({ input }) => { const intent = classifyIntent(input.question); return { queries: buildModeQueries(input.question, input.mode), mode: input.mode, intent, providers: providersForIntent(intent), bounded: true, maxRounds: Number(process.env.MAX_RESEARCH_ROUNDS || 3) }; }),
     start: publicProcedure.input(z.object({
-      question: z.string().trim().min(8).max(1200),
+      question: z.string().trim().min(1).max(1200),
       mode: z.enum(RESEARCH_MODES).default("quick"),
       contextText: z.string().max(60000).optional(),
       imageUrls: z.array(z.string().url().max(600)).max(4).optional(),

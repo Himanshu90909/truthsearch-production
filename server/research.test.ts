@@ -117,12 +117,17 @@ describe("intent classification for direct technical answers", () => {
 
 describe("intelligent tool router", () => {
   it("answers knowledge questions directly and searches time-sensitive ones", () => {
-    // Direct answers — no web search needed (master prompt §3/§5)
-    expect(needsExternalEvidence("What is a linked list? Explain with an example.", "quick")).toBe(false);
-    expect(needsExternalEvidence("Explain binary search like I am a beginner", "quick")).toBe(false);
-    expect(needsExternalEvidence("Write Java code for merge sort", "quick")).toBe(false);
-    expect(needsExternalEvidence("Explain this Java code and find the bug", "quick")).toBe(false);
-    expect(needsExternalEvidence("Solve this LeetCode problem from the screenshot", "quick")).toBe(false);
+    // Courtesy and identity chatter never searches.
+    expect(needsExternalEvidence("hi", "quick")).toBe(false);
+    expect(needsExternalEvidence("thanks!", "quick")).toBe(false);
+    expect(needsExternalEvidence("who are you", "quick")).toBe(false);
+    // Every substantive quick question now runs the live pipeline, because an
+    // evidence-first engine that answers from memory returns zero citations.
+    expect(needsExternalEvidence("What is a linked list? Explain with an example.", "quick")).toBe(true);
+    expect(needsExternalEvidence("Explain binary search like I am a beginner", "quick")).toBe(true);
+    expect(needsExternalEvidence("Write Java code for merge sort", "quick")).toBe(true);
+    expect(needsExternalEvidence("Explain this Java code and find the bug", "quick")).toBe(true);
+    expect(needsExternalEvidence("Solve this LeetCode problem from the screenshot", "quick")).toBe(true);
     // Web research required
     expect(needsExternalEvidence("What is the latest React version?", "quick")).toBe(true);
     expect(needsExternalEvidence("What happened in AI this week?", "quick")).toBe(true);

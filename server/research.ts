@@ -934,8 +934,24 @@ async function runSelectedGraphModels(question: string, evidence: EvidenceRecord
 // model; anything that depends on current/external information runs the
 // full evidence pipeline. Deliberately conservative: when unsure, search.
 // ---------------------------------------------------------------------------
+// Courtesy and identity chatter needs no sources; everything else in quick mode
+// now goes to the live web pipeline, because an evidence-first engine that
+// silently answers from model memory is the failure mode this product exists to
+// avoid. The old regex gate let ordinary factual questions ("does creatine cause
+// hair loss") skip search entirely and come back with zero citations.
+const SMALL_TALK = /^(hi|hey|hello|yo|sup|thanks|thank you|thx|ok|okay|cool|nice|good (morning|afternoon|evening)|gm|gn|bye|goodbye|kya haal( hai)?|kaise ho|how are you|who are you|what can you do|what are you)\b/i;
+
+export function isSmallTalk(question: string): boolean {
+  const clean = question.trim().toLowerCase().replace(/[!.?\s]+$/, "");
+  if (!clean) return true;
+  if (clean.length > 40) return false;
+  return SMALL_TALK.test(clean);
+}
+
 export function needsExternalEvidence(question: string, mode: ResearchMode, userAttachments?: UserAttachments): boolean {
+  if (mode === "image") return false;
   if (mode === "deep" || mode === "academic" || mode === "verify") return true;
+  if (isSmallTalk(question)) return false;
   const q = question.toLowerCase();
   // Explicit research/search intent
   if (/\b(search (the )?(web|internet|online)|search for|look ?up|research (on|about|this)|verify (this|claim|whether)|web sources?)\b/.test(q)) return true;
@@ -945,9 +961,10 @@ export function needsExternalEvidence(question: string, mode: ResearchMode, user
   if (/\b(compare|comparison|versus|\bvs\.?\b|better|best|cheaper|worth it|should i (buy|use|pick)|recommend)\b/.test(q)) return true;
   // Named-entity "who/what is X right now"-style checks
   if (/\b(who is .*(ceo|founder|owner|minister|president)|what happened)\b/.test(q)) return true;
-  // Otherwise: no web research needed — answer directly.
+  // Quick mode: every substantive question gets live sources. Attachments are
+  // still handled by RAG inside the pipeline.
   void userAttachments;
-  return false;
+  return true;
 }
 
 
