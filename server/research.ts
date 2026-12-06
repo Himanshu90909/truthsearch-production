@@ -1119,7 +1119,12 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // random papers and drown the answer in off-topic abstracts — so web-type
   // intents route every query to the general-web provider instead.
   const academicIntent = mode === "academic" || intent === "academic_research";
-  const planned = queries.map((q, i) => ({ q, provider: academicIntent ? freeAcademic[i % freeAcademic.length] : i === 0 ? primary : i < 6 ? (primary === "duckDuckGo" ? primary : freeAcademic[(i - 1) % freeAcademic.length]) : extraProviders[(i - 6) % Math.max(extraProviders.length, 1)] || "wikidata" }));
+  // How many of the leading queries go to the general-web provider. Keyless
+  // DuckDuckGo is free but serialized, so it takes the first six; a paid API is
+  // per-request, so it takes the first three; the Sonar route costs a fraction
+  // of a cent per query and gives real citations, so it also takes three.
+  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "perplexity" ? 3 : 1;
+  const planned = queries.map((q, i) => ({ q, provider: academicIntent ? freeAcademic[i % freeAcademic.length] : i < webQueryCount ? primary : i < 6 ? freeAcademic[(i - 1) % freeAcademic.length] : extraProviders[(i - 6) % Math.max(extraProviders.length, 1)] || "wikidata" }));
   const settled = (!academicIntent && primary === "duckDuckGo")
     ? await runSerializedWebQueries(planned)
     : await Promise.allSettled(planned.map(({ q, provider }) => searchProvider(provider, q)));
