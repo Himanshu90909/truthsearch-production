@@ -5,12 +5,8 @@
     "rewrites": [{ "source": "**", "destination": "/index.html" }],
     "headers": [
       {
-        "source": "**/*.@(js|css|woff2|png|svg|webp)",
+        "source": "**/*.@(js|css|woff2|png|jpg|svg)",
         "headers": [{ "key": "Cache-Control", "value": "public,max-age=31536000,immutable" }]
-      },
-      {
-        "source": "/index.html",
-        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       }
     ]
   }
