@@ -37,7 +37,12 @@ async function runResearch(id: number, question: string, userId: number | null, 
     await updateSession(id, { status: "completed", answer: result.answer, plan: result.plan });
     // Mirror the finished session into Firestore when the deployment has a
     // Firebase service account. Best effort: research never fails because of it.
-    void mirrorResearchSession({ id, question, answer: result.answer, userId, sources: result.sources.length, mode });
+    // Awaited (bounded) rather than fire-and-forget: on serverless the function
+    // is frozen as soon as the response is sent, which dropped the write.
+    await Promise.race([
+      mirrorResearchSession({ id, question, answer: result.answer, userId, sources: result.sources.length, mode }),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 4000)),
+    ]);
     void recordEvent("research.completed", userId, { latencyMs: Date.now() - startedAt, sources: result.sources.length, mode });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Research failed for an unknown reason.";
