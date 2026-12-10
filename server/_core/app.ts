@@ -4,6 +4,7 @@ import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
 import { registerPlaygroundRoutes } from "../playground";
 import { firestoreHealth, firebaseConfigured, firebaseProjectId } from "../firebase";
+import { providerStatus } from "../providerStatus";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { applyFrontendCors, createFrontendOriginAllowlist } from "./frontendCors";
