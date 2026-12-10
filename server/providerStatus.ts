@@ -93,13 +93,17 @@ async function probeInception(): Promise<Probe> {
     const res = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: "say ok" }], max_tokens: 16, stream: true }),
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "say ok" }], max_tokens: 64, stream: true }),
       signal: AbortSignal.timeout(25000),
     });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}: ${(await res.text()).slice(0, 160)}` };
     const raw = await res.text();
-    const text = raw.split("\n").filter((line) => line.startsWith("data:")).map((line) => {
-      try { return JSON.parse(line.slice(5)).choices?.[0]?.delta?.content || ""; } catch { return ""; }
+    const text = raw.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("data:")).map((line) => {
+      try {
+        const chunk = JSON.parse(line.slice(5));
+        const choice = chunk.choices?.[0];
+        return choice?.delta?.content || choice?.message?.content || "";
+      } catch { return ""; }
     }).join("");
     return { ok: Boolean(text.trim()), detail: text.trim() ? `streamed "${text.trim().slice(0, 20)}"` : "empty stream" };
   } catch (error) {
