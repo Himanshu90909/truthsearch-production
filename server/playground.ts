@@ -480,9 +480,14 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
   await Promise.all(
     (Object.entries(PROBE_MODELS) as Array<[ProviderId, string]>).map(async ([provider]) => {
       const keyName = PROVIDERS[provider].envKey;
-      const key = keyName ? env(keyName) : "";
-      if (!key) return;
-      const problem = await probeProvider(provider, key);
+      const keys = keyName ? keyPool(keyName) : [];
+      if (!keys.length) return;
+      // A pool can mix a dead key with a funded one, so probe until one answers.
+      let problem: string | null = null;
+      for (const candidate of keys) {
+        problem = await probeProvider(provider, candidate);
+        if (!problem) break;
+      }
       if (!problem) return;
       if (provider === "openrouter") degraded.set(provider, problem);
       else blocked.add(provider);

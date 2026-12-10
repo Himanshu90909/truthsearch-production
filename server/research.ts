@@ -15,7 +15,7 @@ export type SourceRecord = SearchHit & { canonicalUrl: string; domain: string; s
 export type EvidenceRecord = { claim: string; quote: string; url: string; title: string; supportScore: number; qualityScore: number; sourceId: number };
 
 const env = (key: string) => process.env[key]?.trim();
-import { keyPool, poolFetch } from "./keyPool";
+import { isKeyFailure, keyPool, poolFetch } from "./keyPool";
 const maxQueries = Math.min(Number(env("MAX_SEARCH_QUERIES") || 8), 20);
 const maxSources = Math.min(Number(env("MAX_SOURCES") || 24), 50);
 
@@ -186,7 +186,7 @@ export async function searchProvider(provider: ProviderName, query: string): Pro
       if (env("TAVILY_API_KEY")) {
         try { const hits = await searchProvider("tavily", query); if (hits.length) return hits; } catch { /* fall through */ }
       }
-      if (env("OPENROUTER_API_KEY")) {
+      if (keyPool("OPENROUTER_API_KEY").length) {
         try { const hits = await searchProvider("perplexity", query); if (hits.length) return hits; } catch { /* fall through */ }
       }
       try { const hits = await searchProvider("duckDuckGo", query); if (hits.length) return hits; } catch { /* fall through */ }
@@ -225,20 +225,29 @@ export async function searchProvider(provider: ProviderName, query: string): Pro
     // General web search without a dedicated search subscription: OpenRouter's
     // Perplexity Sonar models actually browse the web and return url_citation
     // annotations, so the pipeline still gets real, fetchable sources.
-    const key = env("OPENROUTER_API_KEY");
-    if (!key) throw new Error("Web search is unavailable: OPENROUTER_API_KEY is not configured.");
+    const keys = keyPool("OPENROUTER_API_KEY");
+    if (!keys.length) throw new Error("Web search is unavailable: OPENROUTER_API_KEY is not configured.");
     const base = (env("OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
-    const res = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: env("SEARCH_MODEL") || "perplexity/sonar",
-        messages: [{ role: "user", content: `Find the most authoritative current sources about: ${query}` }],
-        max_tokens: 500,
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (!res.ok) throw new Error(`Web search returned HTTP ${res.status}`);
+    // Try every configured OpenRouter key: a key with no purchased credits
+    // answers 402 for every model, so the next sibling key must get a turn.
+    let res: Response | null = null;
+    let lastError = "";
+    for (const key of keys) {
+      const attempt = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: env("SEARCH_MODEL") || "perplexity/sonar",
+          messages: [{ role: "user", content: `Find the most authoritative current sources about: ${query}` }],
+          max_tokens: 500,
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (attempt.ok) { res = attempt; break; }
+      lastError = `Web search returned HTTP ${attempt.status}`;
+      if (!isKeyFailure(attempt.status)) break;
+    }
+    if (!res) throw new Error(lastError || "Web search failed");
     const payload = await res.json() as {
       choices?: Array<{ message?: { content?: string; annotations?: Array<{ url_citation?: { url?: string; title?: string } }> } }>;
     };
@@ -1182,7 +1191,7 @@ export async function conductResearch(question: string, onProgress: (p: Research
       ? "tavily"
       : env("GEMINI_API_KEY")
         ? "gemini"
-        : env("OPENROUTER_API_KEY")
+        : keyPool("OPENROUTER_API_KEY").length
           ? "perplexity"
           : "duckDuckGo") as ProviderName;
   const academic = (env("ACADEMIC_SEARCH_PROVIDER") || "arxiv") as ProviderName;

@@ -6,6 +6,12 @@
 type Probe = { ok: boolean; detail: string };
 
 const env = (name: string) => (process.env[name] || "").trim();
+const openrouterKeyCount = () => {
+  let n = 0;
+  if (env("OPENROUTER_API_KEY")) n++;
+  for (let i = 2; i <= 9; i++) if (env(`OPENROUTER_API_KEY_${i}`)) n++;
+  return n;
+};
 
 async function jsonFetch(url: string, init: RequestInit, timeoutMs = 20000) {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -102,8 +108,9 @@ async function probeInception(): Promise<Probe> {
 }
 
 async function probeOpenRouterCredits(): Promise<Probe> {
-  const key = env("OPENROUTER_API_KEY");
-  if (!key) return { ok: false, detail: "OPENROUTER_API_KEY is not set" };
+  const keys = [env("OPENROUTER_API_KEY"), ...Array.from({ length: 8 }, (_, i) => env(`OPENROUTER_API_KEY_${i + 2}`))].filter(Boolean);
+  if (!keys.length) return { ok: false, detail: "OPENROUTER_API_KEY is not set" };
+  const key = keys[0];
   try {
     const { res, body, text } = await jsonFetch("https://openrouter.ai/api/v1/key", { headers: { authorization: `Bearer ${key}` } });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}: ${text.slice(0, 140)}` };
@@ -144,7 +151,14 @@ export async function providerStatus() {
   ]);
   return {
     checkedAt: new Date().toISOString(),
-    search: { primary: env("GEMINI_API_KEY") ? "gemini-grounding" : env("OPENROUTER_API_KEY") ? "perplexity-sonar" : "duckduckgo", geminiGrounding, tavily },
+    search: {
+      // Mirrors the real order in server/research.ts: Tavily first, then Gemini
+      // grounding, then Perplexity Sonar over OpenRouter, then DuckDuckGo.
+      primary: env("TAVILY_API_KEY") ? "tavily" : env("GEMINI_API_KEY") ? "gemini-grounding" : openrouterKeyCount() ? "perplexity-sonar" : "duckduckgo",
+      openrouterKeys: openrouterKeyCount(),
+      geminiGrounding,
+      tavily,
+    },
     synthesis: { nvidia, inception, openrouter },
     chat: { geminiChat },
   };
