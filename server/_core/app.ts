@@ -19,6 +19,10 @@ const allowedFrontendOrigins = createFrontendOriginAllowlist();
 export function createApp(): express.Express {
   const app = express();
 
+  app.get("/api/status/providers", async (_req, res) => {
+    try { res.json(await providerStatus()); } catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : "probe failed" }); }
+  });
+
   app.get("/healthz", (_req, res) => res.status(200).json({ status: "ok" }));
 
   // Firebase (Firestore) connection state. Reports what the deployment can
