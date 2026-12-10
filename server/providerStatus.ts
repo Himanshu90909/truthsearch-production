@@ -77,6 +77,30 @@ async function probeOpenAiCompatible(name: string, keyName: string, baseUrl: str
   }
 }
 
+async function probeInception(): Promise<Probe> {
+  const key = env("INCEPTION_API_KEY");
+  if (!key) return { ok: false, detail: "INCEPTION_API_KEY is not set" };
+  const base = (env("INCEPTION_BASE_URL") || "https://api.inceptionlabs.ai/v1").replace(/\/+$/, "");
+  const model = env("INCEPTION_MODEL") || "mercury-3";
+  try {
+    // Mercury always streams, so read the SSE body and collect the deltas.
+    const res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "say ok" }], max_tokens: 16, stream: true }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return { ok: false, detail: `HTTP ${res.status}: ${(await res.text()).slice(0, 160)}` };
+    const raw = await res.text();
+    const text = raw.split("\n").filter((line) => line.startsWith("data:")).map((line) => {
+      try { return JSON.parse(line.slice(5)).choices?.[0]?.delta?.content || ""; } catch { return ""; }
+    }).join("");
+    return { ok: Boolean(text.trim()), detail: text.trim() ? `streamed "${text.trim().slice(0, 20)}"` : "empty stream" };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : "probe failed" };
+  }
+}
+
 async function probeOpenRouterCredits(): Promise<Probe> {
   const key = env("OPENROUTER_API_KEY");
   if (!key) return { ok: false, detail: "OPENROUTER_API_KEY is not set" };
@@ -114,7 +138,7 @@ export async function providerStatus() {
     probeGeminiChat(),
     probeGeminiGrounding(),
     probeOpenAiCompatible("NVIDIA", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3.5-bolt-e4b"),
-    probeOpenAiCompatible("Inception", "INCEPTION_API_KEY", env("INCEPTION_BASE_URL") || "https://api.inceptionlabs.ai/v1", env("INCEPTION_MODEL") || "mercury-3"),
+    probeInception(),
     probeOpenRouterCredits(),
     probeTavily(),
   ]);

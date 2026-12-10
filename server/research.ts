@@ -183,6 +183,9 @@ export async function searchProvider(provider: ProviderName, query: string): Pro
     const key = env("GEMINI_API_KEY");
     const model = env("GEMINI_SEARCH_MODEL") || "gemini-2.5-flash";
     const fallback = async () => {
+      if (env("TAVILY_API_KEY")) {
+        try { const hits = await searchProvider("tavily", query); if (hits.length) return hits; } catch { /* fall through */ }
+      }
       if (env("OPENROUTER_API_KEY")) {
         try { const hits = await searchProvider("perplexity", query); if (hits.length) return hits; } catch { /* fall through */ }
       }
@@ -1168,11 +1171,20 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // DuckDuckGo's keyless HTML endpoint now answers bot challenges instead of
   // results, so it is the last resort: when an OpenRouter key exists, the
   // primary web provider is Perplexity Sonar through OpenRouter.
-  // Primary general-web provider order: Gemini Google-Search grounding (works
-  // with the existing GEMINI_API_KEY), then Perplexity Sonar through OpenRouter,
-  // then keyless DuckDuckGo. Gemini is first because the OpenRouter account can
-  // have no purchased credits, which silently killed every web source before.
-  const primary = (paidSearch ? requested : env("GEMINI_API_KEY") ? "gemini" : env("OPENROUTER_API_KEY") ? "perplexity" : "duckDuckGo") as ProviderName;
+  // Primary general-web provider order, cheapest reliable first:
+  //   Tavily (a real search API, verified working) -> Gemini Google-Search
+  //   grounding (429s once its free quota is spent) -> Perplexity Sonar through
+  //   OpenRouter (that account has no purchased credits) -> keyless DuckDuckGo.
+  // Order matters: one dead key must never leave the evidence pipeline empty.
+  const primary = (paidSearch
+    ? requested
+    : env("TAVILY_API_KEY")
+      ? "tavily"
+      : env("GEMINI_API_KEY")
+        ? "gemini"
+        : env("OPENROUTER_API_KEY")
+          ? "perplexity"
+          : "duckDuckGo") as ProviderName;
   const academic = (env("ACADEMIC_SEARCH_PROVIDER") || "arxiv") as ProviderName;
   const extraProviders = providersForIntent(intent) as ProviderName[];
   onProgress({ stage: "planning", detail: `Bounded research plan created for ${intent.replace("_", " ")} intent`, at: Date.now() });
@@ -1194,7 +1206,7 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // per-request, so it takes the first three; the Sonar route costs a fraction
   // of a cent per query and gives real citations, so it takes two: three pushed
   // slower questions past the 60s serverless budget.
-  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "gemini" ? 2 : primary === "perplexity" ? 2 : 1;
+  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "tavily" ? 3 : 2;
   const planned = queries.map((q, i) => ({ q, provider: academicIntent ? freeAcademic[i % freeAcademic.length] : i < webQueryCount ? primary : i < 6 ? freeAcademic[(i - 1) % freeAcademic.length] : extraProviders[(i - 6) % Math.max(extraProviders.length, 1)] || "wikidata" }));
   const settled = (!academicIntent && primary === "duckDuckGo")
     ? await runSerializedWebQueries(planned)
