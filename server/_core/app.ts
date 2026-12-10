@@ -3,6 +3,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
 import { registerPlaygroundRoutes } from "../playground";
+import { firestoreHealth, firebaseConfigured, firebaseProjectId } from "../firebase";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { applyFrontendCors, createFrontendOriginAllowlist } from "./frontendCors";
@@ -19,6 +20,22 @@ export function createApp(): express.Express {
   const app = express();
 
   app.get("/healthz", (_req, res) => res.status(200).json({ status: "ok" }));
+
+  // Firebase (Firestore) connection state. Reports what the deployment can
+  // actually do: configured means a service account is present, ok means a real
+  // Firestore request succeeded just now.
+  app.get("/api/firebase/status", async (_req, res) => {
+    const health = await firestoreHealth();
+    res.status(health.ok ? 200 : 503).json({
+      provider: "firebase",
+      service: "firestore",
+      configured: firebaseConfigured(),
+      projectId: firebaseProjectId(),
+      ok: health.ok,
+      error: health.error ?? null,
+      checkedAt: new Date().toISOString(),
+    });
+  });
 
   // Allow the public Vercel frontend to call the managed backend directly when
   // Vercel Deployment Protection intercepts its same-origin /api path.

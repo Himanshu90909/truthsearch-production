@@ -22,6 +22,7 @@ const questionInput = z.object({ question: z.string().trim().min(1).max(1200) })
 const SYNC_RESEARCH = process.env.SYNC_RESEARCH ? process.env.SYNC_RESEARCH === "true" : process.env.VERCEL === "1";
 
 import type { ResearchMode } from "./research";
+import { mirrorResearchSession } from "./firebase";
 async function runResearch(id: number, question: string, userId: number | null, userAttachments: { contextText?: string; imageUrls?: string[]; imageDataUrls?: string[] } | undefined, mode: ResearchMode, options: { ultraResearch?: boolean; graphModelIds?: string[] } = {}) {
   const startedAt = Date.now();
   try {
@@ -34,6 +35,9 @@ async function runResearch(id: number, question: string, userId: number | null, 
     for (let evidenceIndex = 0; evidenceIndex < result.evidence.length; evidenceIndex++) { const evidence = result.evidence[evidenceIndex]!; const status = result.plan.claimStatuses[evidenceIndex]; const persistedStatus = status === "conflicting" ? "mixed" : status === "verified" ? "verified" : "unsupported"; const claimId = await addClaim(id, evidence.claim, evidence.supportScore, persistedStatus); const source = result.sources[evidence.sourceId]; const passageId = source ? matchPassageId(source.passages, evidence.quote, passageIds[evidence.sourceId] || []) : 0; const sourceId = sourceIds[evidence.sourceId] || 0; if (passageId && sourceId) { await addEvidence(claimId, passageId, evidence.quote, evidence.supportScore); await addCitation(claimId, sourceId, status === "verified"); } }
     await addMessage(id, "assistant", result.answer);
     await updateSession(id, { status: "completed", answer: result.answer, plan: result.plan });
+    // Mirror the finished session into Firestore when the deployment has a
+    // Firebase service account. Best effort: research never fails because of it.
+    void mirrorResearchSession({ id, question, answer: result.answer, userId, sources: result.sources.length, mode });
     void recordEvent("research.completed", userId, { latencyMs: Date.now() - startedAt, sources: result.sources.length, mode });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Research failed for an unknown reason.";
