@@ -225,7 +225,7 @@ async function hfCanInfer(key: string, modelId: string): Promise<string | null> 
 // Some keys authenticate but cannot infer: a fresh OpenAI key with no credits
 // answers /models and then 429s every call. One cheap probe per provider keeps
 // those models (text and image) out of the picker until the account can pay.
-const PROBE_MODELS: Partial<Record<ProviderId, string>> = { hf: "", openai: "gpt-4o-mini" };
+const PROBE_MODELS: Partial<Record<ProviderId, string>> = { hf: "", openai: "gpt-4o-mini", openrouter: "deepseek/deepseek-chat-v3.1" };
 const probeCache = new Map<ProviderId, { at: number; problem: string | null }>();
 
 async function probeProvider(provider: ProviderId, key: string, firstModel?: string): Promise<string | null> {
@@ -473,13 +473,19 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
   ).flat();
 
   const blocked = new Set<ProviderId>();
+  // Providers that answer but reject every call for billing reasons (OpenRouter
+  // with no purchased credits) stay listed but are marked unavailable, so the
+  // catalogue never claims a model works when the key cannot pay for it.
+  const degraded = new Map<ProviderId, string>();
   await Promise.all(
     (Object.entries(PROBE_MODELS) as Array<[ProviderId, string]>).map(async ([provider]) => {
       const keyName = PROVIDERS[provider].envKey;
       const key = keyName ? env(keyName) : "";
       if (!key) return;
       const problem = await probeProvider(provider, key);
-      if (problem) blocked.add(provider);
+      if (!problem) return;
+      if (provider === "openrouter") degraded.set(provider, problem);
+      else blocked.add(provider);
     }),
   );
 
@@ -493,11 +499,16 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
     }),
   );
 
+  const degradedNote = (provider: ProviderId) => {
+    const problem = degraded.get(provider);
+    return problem ? `${problem === "no credits" ? "out of credits" : problem} — this key cannot run it` : "";
+  };
   const curated = CATALOG.map((model) => ({
     ...model,
+    note: [model.note, degradedNote(model.provider)].filter(Boolean).join(" · ") || model.note,
     available: model.image
-      ? Boolean(imageOk.get(model.provider))
-      : providerAvailable(model.provider) && !blocked.has(model.provider),
+      ? Boolean(imageOk.get(model.provider)) && !degraded.has(model.provider)
+      : providerAvailable(model.provider) && !blocked.has(model.provider) && !degraded.has(model.provider),
   }));
   const known = new Set(curated.map((m) => m.id));
   const extra = discovered
@@ -508,7 +519,11 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
       // Providers with a curated list only surface models verified to answer.
       return allow ? allow.has(m.id) : true;
     })
-    .map((m) => ({ ...m, available: providerAvailable(m.provider) && !blocked.has(m.provider) }));
+    .map((m) => ({
+      ...m,
+      note: [m.note, degradedNote(m.provider)].filter(Boolean).join(" · ") || m.note,
+      available: providerAvailable(m.provider) && !blocked.has(m.provider) && !degraded.has(m.provider),
+    }));
 
   return [...curated, ...extra];
 }

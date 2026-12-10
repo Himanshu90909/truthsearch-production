@@ -8,7 +8,7 @@ import { providerRegistry, providersForIntent } from "./providers/registry";
 import { graphModelCatalog, MAX_GRAPH_AGENTS, runGraphModelAgent } from "./playground";
 import { buildResearchGraph, type GraphAgentInput, type GraphImageInput } from "./researchGraph";
 
-export type ProviderName = "duckDuckGo" | "brave" | "tavily" | "perplexity" | "semanticScholar" | "crossref" | "openalex" | "europePmc" | "wikipedia" | "arxiv" | "github" | "stackExchange" | "openLibrary" | "wikidata" | "worldBank" | "dataGov";
+export type ProviderName = "duckDuckGo" | "brave" | "tavily" | "gemini" | "perplexity" | "semanticScholar" | "crossref" | "openalex" | "europePmc" | "wikipedia" | "arxiv" | "github" | "stackExchange" | "openLibrary" | "wikidata" | "worldBank" | "dataGov";
 export type ResearchProgress = { stage: string; detail: string; at: number };
 export type SearchHit = { title: string; url: string; snippet: string; published?: string; author?: string; provider: ProviderName };
 export type SourceRecord = SearchHit & { canonicalUrl: string; domain: string; sourceType: string; qualityScore: number; content: string; passages: string[]; relevance?: number };
@@ -173,6 +173,50 @@ export async function searchProvider(provider: ProviderName, query: string): Pro
   if (knowledgeProvider) {
     const results = await knowledgeProvider.search(query, 10);
     return results.map((result) => ({ title: result.title, url: result.url, snippet: result.snippet, published: result.published, author: result.author, provider }));
+  }
+  if (provider === "gemini") {
+    // General web search through Gemini's Google Search grounding: the model
+    // actually queries Google and returns groundingChunks with the pages it
+    // used, so the pipeline gets real, fetchable sources without a separate
+    // search subscription. OpenRouter (Perplexity Sonar) is kept as a fallback
+    // because its account can run out of credits and take web search down.
+    const key = env("GEMINI_API_KEY");
+    const model = env("GEMINI_SEARCH_MODEL") || "gemini-2.5-flash";
+    const fallback = async () => {
+      if (env("OPENROUTER_API_KEY")) {
+        try { const hits = await searchProvider("perplexity", query); if (hits.length) return hits; } catch { /* fall through */ }
+      }
+      try { const hits = await searchProvider("duckDuckGo", query); if (hits.length) return hits; } catch { /* fall through */ }
+      return [];
+    };
+    if (!key) return fallback();
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Search the web and list the most authoritative, currently available sources about: ${query}` }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 800 },
+        }),
+        signal: AbortSignal.timeout(22000),
+      });
+      if (!res.ok) return fallback();
+      const payload = await res.json() as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> } }>;
+      };
+      const candidate = payload.candidates?.[0];
+      const text = (candidate?.content?.parts || []).map((part) => part?.text || "").join(" ").trim();
+      const seen = new Set<string>();
+      const hits: SearchHit[] = (candidate?.groundingMetadata?.groundingChunks || [])
+        .map((chunk) => ({ url: String(chunk?.web?.uri || ""), title: String(chunk?.web?.title || "") }))
+        .filter((x) => /^https?:\/\//.test(x.url) && !seen.has(x.url) && Boolean(seen.add(x.url)))
+        .slice(0, 10)
+        .map((x) => ({ title: x.title || x.url, url: x.url, snippet: text.slice(0, 400), provider }));
+      return hits.length ? hits : fallback();
+    } catch {
+      return fallback();
+    }
   }
   if (provider === "perplexity") {
     // General web search without a dedicated search subscription: OpenRouter's
@@ -1124,7 +1168,11 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // DuckDuckGo's keyless HTML endpoint now answers bot challenges instead of
   // results, so it is the last resort: when an OpenRouter key exists, the
   // primary web provider is Perplexity Sonar through OpenRouter.
-  const primary = (paidSearch ? requested : env("OPENROUTER_API_KEY") ? "perplexity" : "duckDuckGo") as ProviderName;
+  // Primary general-web provider order: Gemini Google-Search grounding (works
+  // with the existing GEMINI_API_KEY), then Perplexity Sonar through OpenRouter,
+  // then keyless DuckDuckGo. Gemini is first because the OpenRouter account can
+  // have no purchased credits, which silently killed every web source before.
+  const primary = (paidSearch ? requested : env("GEMINI_API_KEY") ? "gemini" : env("OPENROUTER_API_KEY") ? "perplexity" : "duckDuckGo") as ProviderName;
   const academic = (env("ACADEMIC_SEARCH_PROVIDER") || "arxiv") as ProviderName;
   const extraProviders = providersForIntent(intent) as ProviderName[];
   onProgress({ stage: "planning", detail: `Bounded research plan created for ${intent.replace("_", " ")} intent`, at: Date.now() });
@@ -1146,7 +1194,7 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // per-request, so it takes the first three; the Sonar route costs a fraction
   // of a cent per query and gives real citations, so it takes two: three pushed
   // slower questions past the 60s serverless budget.
-  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "perplexity" ? 2 : 1;
+  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "gemini" ? 2 : primary === "perplexity" ? 2 : 1;
   const planned = queries.map((q, i) => ({ q, provider: academicIntent ? freeAcademic[i % freeAcademic.length] : i < webQueryCount ? primary : i < 6 ? freeAcademic[(i - 1) % freeAcademic.length] : extraProviders[(i - 6) % Math.max(extraProviders.length, 1)] || "wikidata" }));
   const settled = (!academicIntent && primary === "duckDuckGo")
     ? await runSerializedWebQueries(planned)
