@@ -1215,7 +1215,9 @@ export async function conductResearch(question: string, onProgress: (p: Research
   // per-request, so it takes the first three; the Sonar route costs a fraction
   // of a cent per query and gives real citations, so it takes two: three pushed
   // slower questions past the 60s serverless budget.
-  const webQueryCount = primary === "duckDuckGo" ? 6 : primary === "tavily" ? 3 : 2;
+  // Tavily's advanced depth is the slowest web provider we use, so quick mode
+  // keeps it to two live searches; the 60s serverless ceiling is the real limit.
+  const webQueryCount = primary === "duckDuckGo" ? 6 : 2;
   const planned = queries.map((q, i) => ({ q, provider: academicIntent ? freeAcademic[i % freeAcademic.length] : i < webQueryCount ? primary : i < 6 ? freeAcademic[(i - 1) % freeAcademic.length] : extraProviders[(i - 6) % Math.max(extraProviders.length, 1)] || "wikidata" }));
   const settled = (!academicIntent && primary === "duckDuckGo")
     ? await runSerializedWebQueries(planned)
