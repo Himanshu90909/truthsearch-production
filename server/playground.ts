@@ -467,6 +467,14 @@ export async function runGraphModelAgent(id: string, messages: Array<{ role: "sy
   return { id: definition.id, label: model.label, family: model.family, provider: model.provider, output: output.slice(0, 5000), latencyMs: Date.now() - startedAt };
 }
 
+/**
+ * Free-tier catalogue entries ("...:free") still answer on an OpenRouter account
+ * that has never purchased credits, so a credits problem must not hide them.
+ */
+function isFreeModel(model: { id: string }) {
+  return model.id.endsWith(":free");
+}
+
 export async function playgroundModels(): Promise<Array<PlaygroundModel & { available: boolean }>> {
   const discovered = (
     await Promise.all((Object.keys(PROVIDERS) as ProviderId[]).map(discoverProvider))
@@ -513,7 +521,7 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
     note: [model.note, degradedNote(model.provider)].filter(Boolean).join(" · ") || model.note,
     available: model.image
       ? Boolean(imageOk.get(model.provider)) && !degraded.has(model.provider)
-      : providerAvailable(model.provider) && !blocked.has(model.provider) && !degraded.has(model.provider),
+      : providerAvailable(model.provider) && !blocked.has(model.provider) && !(degraded.has(model.provider) && !isFreeModel(model)),
   }));
   const known = new Set(curated.map((m) => m.id));
   const extra = discovered
@@ -527,7 +535,7 @@ export async function playgroundModels(): Promise<Array<PlaygroundModel & { avai
     .map((m) => ({
       ...m,
       note: [m.note, degradedNote(m.provider)].filter(Boolean).join(" · ") || m.note,
-      available: providerAvailable(m.provider) && !blocked.has(m.provider) && !degraded.has(m.provider),
+      available: providerAvailable(m.provider) && !blocked.has(m.provider) && !(degraded.has(m.provider) && !isFreeModel(m)),
     }));
 
   return [...curated, ...extra];

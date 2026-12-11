@@ -105,7 +105,19 @@ async function probeInception(): Promise<Probe> {
         return choice?.delta?.content || choice?.message?.content || "";
       } catch { return ""; }
     }).join("");
-    return { ok: Boolean(text.trim()), detail: text.trim() ? `streamed "${text.trim().slice(0, 20)}"` : "empty stream" };
+    if (text.trim()) return { ok: true, detail: `streamed "${text.trim().slice(0, 20)}"` };
+    // Mercury spends its first tokens on reasoning, so an empty stream can just
+    // mean the configured model id is not served on this account. Retry on the
+    // known-good default before reporting a failure.
+    if (model !== "mercury-3") {
+      const retry = await fetch(`${base}/chat/completions`, { ...init, body: JSON.stringify({ model: "mercury-3", messages: [{ role: "user", content: "say ok" }], max_tokens: 64, stream: true }) });
+      const retryRaw = await retry.text();
+      const retryText = retryRaw.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("data:")).map((line) => {
+        try { const chunk = JSON.parse(line.slice(5)); const c = chunk.choices?.[0]; return c?.delta?.content || c?.message?.content || ""; } catch { return ""; }
+      }).join("");
+      if (retryText.trim()) return { ok: true, detail: `mercury-3 streamed "${retryText.trim().slice(0, 20)}" (configured model ${model} returned nothing)` };
+    }
+    return { ok: false, detail: "empty stream" };
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : "probe failed" };
   }
