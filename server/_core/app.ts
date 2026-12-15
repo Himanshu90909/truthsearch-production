@@ -5,6 +5,7 @@ import { registerStorageProxy } from "./storageProxy";
 import { registerPlaygroundRoutes } from "../playground";
 import { firestoreHealth, firebaseConfigured, firebaseProjectId } from "../firebase";
 import { providerStatus } from "../providerStatus";
+import { registerGoogleAuth } from "../google-auth";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { applyFrontendCors, createFrontendOriginAllowlist } from "./frontendCors";
@@ -29,6 +30,8 @@ export function createApp(): express.Express {
   // Firebase (Firestore) connection state. Reports what the deployment can
   // actually do: configured means a service account is present, ok means a real
   // Firestore request succeeded just now.
+  registerGoogleAuth(app);
+
   app.get("/api/firebase/status", async (_req, res) => {
     const health = await firestoreHealth();
     res.status(health.ok ? 200 : 503).json({

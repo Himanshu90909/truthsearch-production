@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { getApiBase } from "@/lib/apiOrigin";
 import { rankSources as rlRank, reward as rlReward, summary as rlSummary } from "@/learning/bandit";
 import CameraCapture from "@/components/CameraCapture";
 import ResearchGraph from "@/components/ResearchGraph";
@@ -425,6 +426,11 @@ export default function Home() {
         {authMode === "register" && <input type="text" placeholder="Name (optional)" value={authName} onChange={(e) => setAuthName(e.target.value)} autoComplete="name" maxLength={80} />}
         <input type="email" required placeholder="Email" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} autoComplete="email" />
         <input type="password" required minLength={authMode === "register" ? 8 : 1} placeholder={authMode === "register" ? "Password (8+ characters)" : "Password"} value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} autoComplete={authMode === "login" ? "current-password" : "new-password"} />
+        <button type="button" className="auth-google" onClick={() => { const base = getApiBase(import.meta.env.VITE_API_ORIGIN); window.location.href = `${base}/api/auth/google/start?next=${encodeURIComponent(window.location.origin)}`; }}>
+          <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.4 5.4 2.5 13.2l7.8 6.1C12.2 13.3 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.6c0-1.6-.1-2.8-.4-4.1H24v8.4h12.5c-.3 2.1-1.6 5.2-4.6 7.3l7.6 5.9c4.4-4.1 6.6-10.1 6.6-17.5z"/><path fill="#FBBC05" d="M10.3 28.7a14.6 14.6 0 0 1 0-9.4l-7.8-6.1a24 24 0 0 0 0 21.6l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.8-5.9l-7.6-5.9c-2 1.4-4.7 2.4-8.2 2.4-6.4 0-11.8-3.8-13.7-9.9l-7.8 6.1C6.4 42.6 14.6 48 24 48z"/></svg>
+          Continue with Google
+        </button>
+        <div className="auth-divider"><span>or use email</span></div>
         {(login.error || register.error) && <div className="auth-error" role="alert">{login.error?.message || register.error?.message}</div>}
         <button type="submit" disabled={login.isPending || register.isPending}>{login.isPending || register.isPending ? "One moment…" : authMode === "login" ? "Sign in" : "Create account"}</button>
       </form>
