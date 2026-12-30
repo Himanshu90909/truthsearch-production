@@ -2,21 +2,39 @@ import { useEffect } from "react";
 import "../portfolio.css";
 
 /**
- * Print-friendly résumé. Print to PDF from the browser (button below), which
- * keeps it in sync with the portfolio instead of drifting as a separate file.
+ * Print-friendly résumé. Everything here is verifiable in the repos linked at
+ * the top, so the PDF a recruiter prints cannot drift from the live site.
  */
 const CONTACT = {
   name: "Himanshu Suthar",
-  line: "AI/ML engineer · retrieval, evaluation, applied research",
+  line: "AI/ML engineer · LLM applications, agents and evaluation",
   email: "sutharindustry@gmail.com",
   github: "github.com/Himanshu90909",
   githubUrl: "https://github.com/Himanshu90909",
   linkedin: "linkedin.com/in/himanshu-suthar-99ba4537a",
   linkedinUrl: "https://www.linkedin.com/in/himanshu-suthar-99ba4537a",
   demo: "hb-virtual-assistance.web.app",
-  demoUrl: "#app",
+  demoUrl: "/",
   location: "India · open to Bangalore / Chennai",
 };
+
+const SKILLS: Array<{ group: string; items: string }> = [
+  {
+    group: "Languages & systems",
+    items:
+      "Python, TypeScript, SQL (PostgreSQL), FastAPI, Docker, Redis, pgvector, AWS Lambda / SQS",
+  },
+  {
+    group: "ML & LLMs",
+    items:
+      "PyTorch, Hugging Face Transformers, ONNX / QNN, RAG, prompting, model selection, tool calling",
+  },
+  {
+    group: "Evaluation",
+    items:
+      "metric and test-set design, ablations, grounding audits, benchmark reproduction",
+  },
+];
 
 export default function Resume() {
   useEffect(() => {
@@ -29,33 +47,36 @@ export default function Resume() {
         ← Back to portfolio
       </a>
 
-      <h1>{CONTACT.name}</h1>
-      <p className="rx-sub">{CONTACT.line}</p>
-      <div className="rx-contact">
-        <a href={`mailto:${CONTACT.email}`}>{CONTACT.email}</a>
-        <a href={CONTACT.githubUrl}>{CONTACT.github}</a>
-        <a href={CONTACT.linkedinUrl}>{CONTACT.linkedin}</a>
-        <a href={CONTACT.demoUrl}>{CONTACT.demo}</a>
-        <span>{CONTACT.location}</span>
-      </div>
+      <header className="rx-head">
+        <h1>{CONTACT.name}</h1>
+        <p className="rx-sub">{CONTACT.line}</p>
+        <div className="rx-contact">
+          <a href={`mailto:${CONTACT.email}`}>{CONTACT.email}</a>
+          <a href={CONTACT.githubUrl}>{CONTACT.github}</a>
+          <a href={CONTACT.linkedinUrl}>{CONTACT.linkedin}</a>
+          <a href={CONTACT.demoUrl}>{CONTACT.demo}</a>
+          <span>{CONTACT.location}</span>
+        </div>
+      </header>
 
       <h2>Summary</h2>
       <p>
-        B.Tech CSE (AI &amp; ML) student who designs, builds and deploys production-grade ML and AI
-        systems end to end. Strongest in retrieval-augmented generation, evaluation design and
-        evidence verification: I build the harness that proves a model's output before I trust it.
+        B.Tech CSE (AI &amp; ML) student building LLM-powered applications and agentic systems with
+        evaluation built in, not bolted on. Shipped TruthSearch, a staged research agent over 15
+        source adapters with hybrid retrieval and an exact-provenance citation gate, covered by 108
+        automated tests. I turn a vague question into a measurable experiment: define the metric,
+        build the test set, report what did not work. Seeking a 3-month AI/ML internship.
       </p>
 
       <h2>Education</h2>
       <div className="rx-item">
         <div className="rx-item-top">
           <strong>B.Tech, Computer Science &amp; Engineering (AI &amp; ML)</strong>
-          <span className="rx-when">Lovely Professional University</span>
+          <em>Lovely Professional University</em>
         </div>
         <p>
-          Coursework and independent work in machine learning, deep learning, NLP, statistics and
-          experimental design. Co-authored an IEEE-style paper for CSE276 under faculty guide
-          Tanworjat Singh.
+          Coursework: machine learning, deep learning, NLP, statistics, experimental design.
+          IEEE-style paper for CSE276, faculty guide Tanworjat Singh.
         </p>
       </div>
 
@@ -68,8 +89,8 @@ export default function Resume() {
         </div>
         <ul>
           <li>
-            Working through production-style AI/ML projects with mentors, from data preparation to
-            evaluation and deployment.
+            Build production-style AI/ML work end to end with mentors: data preparation, model and
+            prompt selection, evaluation, deployment.
           </li>
           <li>
             Shipped a working retrieval-augmented generation pipeline inside the first two weeks,
@@ -82,46 +103,36 @@ export default function Resume() {
 
       <div className="rx-item">
         <div className="rx-item-top">
-          <strong>TruthSearch</strong>
-          <em>Evidence-first research workspace</em>
-          <span className="rx-when">2026</span>
+          <strong>TruthSearch — evidence-first research workspace</strong>
+          <span className="rx-when">TypeScript · Python · PostgreSQL</span>
         </div>
         <ul>
           <li>
-            Staged research agent (plan → search → fetch → rank → verify → synthesise) over 15 web,
-            academic and structured-knowledge adapters, with bounded second-hop browsing.
+            Staged agent (plan → search → fetch → rank → verify → synthesise) across 15 web,
+            academic and structured-knowledge adapters, with bounded second-hop browsing and
+            per-adapter tool calls.
           </li>
           <li>
-            Hybrid retrieval combining BM25 and local MiniLM embeddings with reciprocal rank fusion;
-            exact-provenance citation gate rejects any reference not found verbatim in the fetched
-            page.
+            Hybrid retrieval fusing BM25 with local MiniLM embeddings through reciprocal rank fusion;
+            an exact-provenance gate rejects any citation whose passage is not found verbatim in the
+            fetched page.
           </li>
           <li>
-            Claim-level statuses (verified / partial / conflicting / insufficient) that deliberately
-            avoid labelling heuristic scores as semantic verification, plus a citation-coverage audit
-            on every exported report.
+            Evaluation layer: claim-level statuses (verified / partial / conflicting / insufficient), a
+            citation-coverage audit on every exported report, and a documented list of unverified
+            paths instead of one accuracy number. Provenance graph links sources, passages and claims.
           </li>
           <li>
-            On-device Snapdragon edition running MiniLM reranking and Llama-3.2-3B synthesis on the
-            Hexagon NPU through QNN, with zero cloud calls.
+            108 automated tests and a strict TypeScript check in CI. On-device Snapdragon edition runs
+            MiniLM reranking and Llama-3.2-3B synthesis on the Hexagon NPU via QNN with zero cloud calls.
           </li>
-          <li>108 automated tests, strict TypeScript check, documented audit of unverified paths.</li>
         </ul>
-        <div className="rx-tags">
-          <span>TypeScript</span>
-          <span>Python</span>
-          <span>RAG</span>
-          <span>BM25 + dense retrieval</span>
-          <span>ONNX / QNN</span>
-          <span>PostgreSQL</span>
-        </div>
       </div>
 
       <div className="rx-item">
         <div className="rx-item-top">
-          <strong>Evidence Verification Platform</strong>
-          <em>Claim verification research harness</em>
-          <span className="rx-when">2026</span>
+          <strong>Evidence Verification Platform — claim verification harness</strong>
+          <span className="rx-when">Python · FastAPI · PostgreSQL</span>
         </div>
         <ul>
           <li>
@@ -129,83 +140,59 @@ export default function Resume() {
             estimation over a FEVER-derived evidence corpus.
           </li>
           <li>
-            Research harness kept separate from the production API so experiments are reproducible
-            and comparable across runs.
+            Harness kept separate from the production API so experiments stay reproducible and
+            comparable run to run.
           </li>
         </ul>
-        <div className="rx-tags">
-          <span>Python</span>
-          <span>FastAPI</span>
-          <span>NLI</span>
-          <span>Cross-encoder rerank</span>
-          <span>PostgreSQL / Prisma</span>
-        </div>
       </div>
 
       <div className="rx-item">
         <div className="rx-item-top">
-          <strong>SentinelX Nexus</strong>
-          <em>Multi-asset temporal intelligence engine</em>
-          <span className="rx-when">2026</span>
+          <strong>SentinelX Nexus — multi-asset temporal intelligence engine</strong>
+          <span className="rx-when">Python · time-series ML</span>
         </div>
         <ul>
           <li>
-            Leakage-audited datasets and walk-forward evaluation instead of a single random split.
+            Leakage-audited datasets and walk-forward evaluation instead of a single random split;
+            regime detection, drift monitoring and calibrated forecasts with a prediction audit
+            trail.
           </li>
-          <li>Regime detection, drift monitoring and calibrated forecasts with a full prediction audit trail.</li>
         </ul>
-        <div className="rx-tags">
-          <span>Python</span>
-          <span>Time-series ML</span>
-          <span>Calibration</span>
-          <span>Drift monitoring</span>
-        </div>
       </div>
 
       <div className="rx-item">
         <div className="rx-item-top">
-          <strong>Tomato OS</strong>
-          <em>OpenAI-compatible multi-tenant LLM gateway</em>
-          <span className="rx-when">2026</span>
+          <strong>Tomato OS — OpenAI-compatible multi-tenant LLM gateway</strong>
+          <span className="rx-when">FastAPI · pgvector · Redis · Docker</span>
         </div>
         <ul>
           <li>
-            Routing, automatic fallback, circuit breaker, per-tenant budgets, semantic cache,
-            guardrails, prompt registry, offline evals and async traces.
+            Routing with automatic fallback, circuit breaker, per-tenant budgets, semantic cache,
+            guardrails, prompt registry, offline evals and async traces. Deployed and running.
           </li>
-          <li>FastAPI + PostgreSQL/pgvector + Redis + Docker, deployed and running.</li>
         </ul>
-        <div className="rx-tags">
-          <span>FastAPI</span>
-          <span>pgvector</span>
-          <span>Redis</span>
-          <span>Docker</span>
+      </div>
+
+      <h2>Publication</h2>
+      <div className="rx-item">
+        <div className="rx-item-top">
+          <strong>
+            TruthSearch: evidence verification for retrieval-augmented answers
+          </strong>
+          <span className="rx-when">2026</span>
         </div>
+        <p>
+          IEEE-style paper, CSE276, with Omkar; faculty guide Tanworjat Singh.
+        </p>
       </div>
 
       <h2>Technical skills</h2>
-      <div className="rx-tags">
-        <span>Python</span>
-        <span>TypeScript / React</span>
-        <span>PyTorch fundamentals</span>
-        <span>Hugging Face Transformers</span>
-        <span>ONNX / QNN</span>
-        <span>SQL / PostgreSQL</span>
-        <span>FastAPI</span>
-        <span>Docker</span>
-        <span>AWS Lambda / SQS</span>
-        <span>RAG pipelines</span>
-        <span>Eval design</span>
-        <span>Statistics &amp; experimental design</span>
-      </div>
-
-      <h2>Research &amp; writing</h2>
-      <div className="rx-item">
-        <div className="rx-item-top">
-          <strong>TruthSearch: evidence verification for retrieval-augmented answers</strong>
-          <em>IEEE-style paper · CSE276 · with Omkar, guide Tanworjat Singh</em>
-          <span className="rx-when">2026</span>
-        </div>
+      <div className="rx-skills">
+        {SKILLS.map((row) => (
+          <p key={row.group}>
+            <strong>{row.group}:</strong> {row.items}
+          </p>
+        ))}
       </div>
 
       <button className="rx-print" type="button" onClick={() => window.print()}>

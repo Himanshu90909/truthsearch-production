@@ -708,3 +708,37 @@
     text-decoration: none !important;
   }
 }
+
+/* Résumé: one page, ATS-readable, no columns or tables in the print output. */
+.rx-head { margin-bottom: 4px; }
+.rx-skills p { margin: 0 0 5px; font-size: 14.5px; line-height: 1.5; }
+.rx-skills strong { color: var(--pf-ink); }
+
+@media print {
+  @page {
+    size: A4;
+    margin: 8mm 11mm 11mm;
+  }
+  html, body {
+    background: #fff !important;
+    font-size: 10pt;
+  }
+  .rx { padding: 0 !important; max-width: none !important; }
+  .rx h1 { font-size: 20pt; margin: 0 0 1mm; letter-spacing: -0.01em; }
+  .rx .rx-sub { font-size: 10.5pt; margin: 0 0 1.5mm; }
+  .rx .rx-contact { font-size: 8.8pt; gap: 3mm; margin-bottom: 3mm; }
+  .rx h2 {
+    font-size: 9.5pt;
+    letter-spacing: 0.09em;
+    margin: 2.7mm 0 1mm;
+    padding-bottom: 0.8mm;
+  }
+  .rx p, .rx li { font-size: 8.85pt; line-height: 1.33; }
+  .rx li { margin-bottom: 1mm; }
+  .rx-item { margin-bottom: 1.7mm; page-break-inside: avoid; }
+  .rx-item-top { margin-bottom: 0.8mm; }
+  .rx-item-top strong { font-size: 9.9pt; }
+  .rx-skills p { font-size: 8.85pt; margin: 0 0 0.6mm; }
+  .rx { color: #111 !important; padding-bottom: 0 !important; }
+  .rx-skills p:last-child { margin-bottom: 0 !important; }
+}
