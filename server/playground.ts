@@ -15,6 +15,9 @@ import { raw } from "express";
 import { keyPool, keyPoolConfigured, isKeyFailure } from "./keyPool";
 import type { Express, Request, Response } from "express";
 
+/** The DOM fetch Response, which express's Response type shadows in this file. */
+type FetchResponse = Awaited<ReturnType<typeof fetch>>;
+
 const env = (key: string) => process.env[key]?.trim();
 
 function withV1(base: string) {
@@ -40,9 +43,9 @@ async function providerFetch(
   payload: unknown,
   signal: AbortSignal,
   extraHeaders: Record<string, string> = {},
-): Promise<Response> {
+): Promise<FetchResponse> {
   const keys = providerKeys(id);
-  let last: Response | null = null;
+  let last: FetchResponse | null = null;
   for (const key of keys) {
     const res = await fetch(url, {
       method: "POST",
@@ -54,7 +57,7 @@ async function providerFetch(
     try { await res.text(); } catch { /* drain */ }
     last = res;
   }
-  return last as Response;
+  return last as FetchResponse;
 }
 
 const PROVIDERS: Record<ProviderId, { baseUrl: () => string; envKey?: string; family: string; chatPath?: string }> = {
@@ -269,7 +272,7 @@ async function discoverProvider(provider: ProviderId): Promise<PlaygroundModel[]
   const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
   let models: PlaygroundModel[] = [];
   try {
-    let res: Response | null = null;
+    let res: FetchResponse | null = null;
     for (const candidate of (key ? keyPool(String(keyName)) : [""])) {
       res = await fetch(`${PROVIDERS[provider].baseUrl()}/models`, {
         headers: { ...(candidate ? { authorization: `Bearer ${candidate}` } : {}), accept: "application/json" },
@@ -625,6 +628,7 @@ async function handleImage(req: Request, res: Response) {
     res.status(503).json({ error: `${model.label} is not configured on this deployment (${provider.envKey} missing).` });
     return;
   }
+  const apiKey = providerKeys(model.provider)[0] || "";
   const ip = String(req.headers["x-forwarded-for"] || "local").split(",")[0].trim();
   if (!rateOk(`img:${ip}`)) {
     res.status(429).json({ error: "Image limit reached for this hour. Try again shortly." });

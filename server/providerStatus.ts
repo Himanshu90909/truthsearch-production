@@ -90,11 +90,14 @@ async function probeInception(): Promise<Probe> {
   const model = env("INCEPTION_MODEL") || "mercury-3";
   try {
     // Mercury always streams, so read the SSE body and collect the deltas.
-    const res = await fetch(`${base}/chat/completions`, {
+    const init = {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: "say ok" }], max_tokens: 64, stream: true }),
       signal: AbortSignal.timeout(25000),
+    };
+    const res = await fetch(`${base}/chat/completions`, {
+      ...init,
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "say ok" }], max_tokens: 64, stream: true }),
     });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}: ${(await res.text()).slice(0, 160)}` };
     const raw = await res.text();
